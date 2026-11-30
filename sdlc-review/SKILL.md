@@ -14,15 +14,20 @@ Find real defects with evidence. A review that finds nothing is valid. A
 claim without a cited, verified line is not.
 
 `$KIT` is the `sdlc` skill directory, a sibling of this one, and is recorded
-in `.sdlc/HANDOFF.md`. `$SDLC` means `python3 $KIT/bin/sdlc`. When invoked
-directly on a project without `.sdlc/`, run `$SDLC init` and fill the brief
-first.
+in `.sdlc/HANDOFF.md`. `$SDLC` means `python3 $KIT/bin/sdlc`.
 Follow `$KIT/references/loop.md` for the round.
+
+When the user invokes this skill directly, they want a review and nothing
+else. On a project without `.sdlc/`, run `$SDLC init --mode review`. Review
+mode needs no brief and no gate commands, and `sdlc status` reports `done`
+once `REVIEW.md` exists. Use audit mode through `sdlc` only when the user
+also asks for fixes.
 
 ## 1. Scope
 
-1. Read `.sdlc/config.toml`, `.sdlc/BRIEF.md`, `.sdlc/ORIENTATION.md`, and
-   `$KIT/references/{loop,schema,roles,gates}.md`.
+1. Read `.sdlc/config.toml`, `.sdlc/BRIEF.md` when it is filled in,
+   `.sdlc/ORIENTATION.md`, and `$KIT/references/{loop,schema,roles,gates}.md`.
+   If the orientation is missing, run `sdlc-orient` first and come back.
 2. Pick the target: the whole repository, the paths the user named, or the
    changes since a revision. When the target is too large for one agent to
    read, start one run per top-level module from the orientation.
@@ -57,4 +62,9 @@ Write the run's `FINAL.md` in the run directory and copy it to
 5. Coverage: which roles read which paths.
 
 Write no praise. Run `$SDLC lint-prose .sdlc/REVIEW.md` and fix every
-problem. Update `.sdlc/HANDOFF.md`, then return to `sdlc`.
+problem. Update `.sdlc/HANDOFF.md`.
+
+Then stop when `mode` is `review` or the user invoked this skill directly.
+Summarize the review for the user: the verdict, the confirmed findings by
+severity, and the open questions. Change no code, write no spec, and commit
+nothing. Otherwise return to `sdlc`.

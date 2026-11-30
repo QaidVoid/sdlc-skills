@@ -45,6 +45,7 @@ TOOL_KEYS = {"test_focused", "mutate", "e2e", "bench", "size"}
 MEASURE_KEYS = ("bench", "size")
 TASK_STATES = ("queued", "tests", "implementing", "reviewing", "clean", "committed", "blocked")
 ACTIVE_STATES = {"tests", "implementing", "reviewing"}
+MODES = ("build", "audit", "rewrite", "review")
 EPIC_STATES = ("draft", "review", "clean", "closing", "done", "blocked")
 STRING_KEYS = {"commit", "base_rev", "url", "id", "epic", "story"}
 STATUS_BY_KIND = {
@@ -773,11 +774,20 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
     if blocked.is_file() and re.search(r"^## project\b", blocked.read_text(encoding="utf-8"),
                                        re.MULTILINE):
         return "blocked", None, f"resolve the project blocker in {STATE}/BLOCKED.md with the user", []
+    mode = cfg.get("mode", "build")
+    if mode not in MODES:
+        return "blocked", None, f"set mode in {STATE}/config.toml to one of {', '.join(MODES)}", [
+            f"unknown mode {mode!r}"]
     brief = st / "BRIEF.md"
-    if not brief.is_file() or PLACEHOLDER.search(brief.read_text(encoding="utf-8")):
+    if mode != "review" and (not brief.is_file()
+                             or PLACEHOLDER.search(brief.read_text(encoding="utf-8"))):
         return "brief", f"{STATE}/BRIEF.md", "write the user's request into the brief", []
     if not (st / "ORIENTATION.md").is_file():
         return "orient", None, "invoke sdlc-orient", []
+    if mode == "review":
+        if not (st / "REVIEW.md").is_file():
+            return "review", None, "invoke sdlc-review", []
+        return "done", None, f"summarize {STATE}/REVIEW.md for the user. Change nothing", []
     if not gate_keys(cfg):
         return ("configure", f"{STATE}/config.toml",
                 "fill [commands] from the toolsmith section of ORIENTATION.md and confirm once", [])
@@ -845,11 +855,17 @@ def cmd_init(args: argparse.Namespace) -> int:
     if not ignore.is_file():
         ignore.write_text("*\n", encoding="utf-8")
         created.append(ignore)
+    if args.mode not in MODES:
+        raise Fail(f"mode must be one of {', '.join(MODES)}")
     for name, source in (("config.toml", "config.toml"), ("BRIEF.md", "BRIEF.md")):
         target = st / name
         if not target.exists():
             shutil.copyfile(KIT / "templates" / source, target)
             created.append(target)
+            if name == "config.toml" and args.mode != "build":
+                text = target.read_text(encoding="utf-8")
+                target.write_text(text.replace('mode = "build"', f'mode = "{args.mode}"', 1),
+                                  encoding="utf-8")
     for name, heading in (("DECISIONS.md", "# Decisions\n"), ("FOLLOWUPS.md", "# Follow-ups\n")):
         target = st / name
         if not target.exists():
@@ -2331,7 +2347,8 @@ def main() -> int:
         p.set_defaults(func=func)
         return p
 
-    add("init", cmd_init, "create .sdlc/ in the project root")
+    p = add("init", cmd_init, "create .sdlc/ in the project root")
+    p.add_argument("--mode", default="build", help=f"one of {', '.join(MODES)}")
     add("status", cmd_status, "print the current phase and next action")
     add("config-sha", cmd_config_sha, "print the config hash reports must carry")
     add("base", cmd_base, "print the clean revision a task or epic starts from")

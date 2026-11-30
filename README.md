@@ -40,8 +40,9 @@ Invoke the `sdlc` skill in the project with your request. It runs
 commands once for confirmation, and then keeps going until the work is done
 or only you can unblock it.
 
-You can also invoke a phase skill directly, for example `sdlc-review` for an
-audit of an existing project.
+You can also invoke a phase skill directly. `sdlc-review` on its own runs a
+full review in review mode and stops: it writes `.sdlc/REVIEW.md` and
+changes nothing.
 
 ## Project state
 

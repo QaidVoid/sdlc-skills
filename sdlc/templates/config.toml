@@ -3,6 +3,7 @@
 # never invalidates reports.
 
 schema = "sdlc-config/2"
+# review: orientation and a deep review, then stop. Nothing is changed.
 # build: brief, orientation, spec, tasks. audit: adds a deep review first.
 # rewrite: a reimplementation in a new language or framework. Adds the
 # migration plan in specs/MIGRATION.md with parity tests against the

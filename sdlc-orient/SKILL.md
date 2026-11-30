@@ -60,4 +60,5 @@ Run `$SDLC lint-prose .sdlc/ORIENTATION.md` and fix every problem.
 Refresh the map when the user asks or when a later phase finds it wrong.
 Start a new `O` run and replace the file.
 
-Update `.sdlc/HANDOFF.md`, then return to `sdlc`.
+Update `.sdlc/HANDOFF.md`, then return to the skill that invoked this one,
+or to `sdlc`.

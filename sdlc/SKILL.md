@@ -36,7 +36,7 @@ judgment calls it cannot.
 
 | Phase | Action |
 | --- | --- |
-| `brief` | Write the user's request into `.sdlc/BRIEF.md`. Set `mode` in `config.toml` to `audit` for a review or audit, `rewrite` for a reimplementation in a new language or framework, else `build`. Set `[docs] site` to `vitepress` when the user wants a documentation website. Ask only what you cannot infer. |
+| `brief` | Write the user's request into `.sdlc/BRIEF.md`. Set `mode` in `config.toml` to `review` when the user wants a review and no changes, `audit` for a review followed by fixes, `rewrite` for a reimplementation in a new language or framework, else `build`. Review mode needs no brief, so skip it. Set `[docs] site` to `vitepress` when the user wants a documentation website. Ask only what you cannot infer. |
 | `orient` | Invoke `sdlc-orient`. |
 | `configure` | Fill `[commands]` from the Commands section of `ORIENTATION.md`. With `[docs] site = "vitepress"`, add the `docs` and `docs_verify` keys from `$KIT/references/docs-site.md`. Show the commands to the user and ask once for confirmation. Skip the question when the user supplied them. |
 | `review` | Invoke `sdlc-review`. |
@@ -48,7 +48,7 @@ judgment calls it cannot.
 | `close` | Invoke `sdlc-close` for the target epic. |
 | `pr` | Invoke `sdlc-pr` for the target. |
 | `blocked` | Report `.sdlc/BLOCKED.md` to the user and stop. |
-| `done` | Summarize the commits, open follow-ups, and decisions for the user. |
+| `done` | Summarize the commits, open follow-ups, and decisions for the user. In review mode, summarize `REVIEW.md` and change nothing. |
 
 ## 2. Run autonomously
 

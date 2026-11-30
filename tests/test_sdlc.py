@@ -696,6 +696,44 @@ class Engineering(unittest.TestCase):
         self.assertEqual(p.field(p.sdlc("status"), "phase"), "brief")
 
 
+class ReviewMode(unittest.TestCase):
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_review_mode_stops_after_the_report(self) -> None:
+        p = self.p
+        config = p.root / ".sdlc/config.toml"
+        text = config.read_text().replace('mode = "build"', 'mode = "review"')
+        for key in ("build", "test", "verify"):
+            text = "\n".join(f"{key} = []" if line.startswith(f"{key} = ") else line
+                             for line in text.splitlines())
+        config.write_text(text + "\n")
+        shutil.copyfile(TEMPLATE.parent / "BRIEF.md", p.root / ".sdlc/BRIEF.md")
+        (p.root / ".sdlc/ORIENTATION.md").unlink()
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "orient")
+        p.write(".sdlc/ORIENTATION.md", "# Orientation\n")
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "review")
+        p.write(".sdlc/REVIEW.md", "# Review\n")
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "done")
+        self.assertIn("Change nothing", out)
+        config.write_text(config.read_text().replace('mode = "review"', 'mode = "reveiw"'))
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "blocked")
+
+    def test_init_sets_the_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = subprocess.run(["python3", str(CLI), "init", "--root", tmp, "--mode", "review"],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn('mode = "review"', (Path(tmp) / ".sdlc/config.toml").read_text())
+            proc = subprocess.run(["python3", str(CLI), "init", "--root", tmp, "--mode", "nope"],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 2)
+
+
 class Migration(unittest.TestCase):
     PLAN = """---
 schema: sdlc-migration/1

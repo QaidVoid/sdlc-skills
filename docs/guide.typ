@@ -424,7 +424,7 @@ warns when a critic model has no different verifier model.]
 #table(
   columns: (auto, 1fr),
   [Section], [What it controls],
-  [`mode`], [`build` goes from the brief to specs. `audit` adds a deep review first and builds specs from its findings. `rewrite` is a migration to a new language or framework. It adds the migration and performance plans, parity tests, and the `parity` and `perf` critics.],
+  [`mode`], [`review` maps the repository, writes a deep review, and stops. `build` goes from the brief to specs. `audit` adds a deep review first and builds specs from its findings. `rewrite` is a migration to a new language or framework. It adds the migration and performance plans, parity tests, and the `parity` and `perf` critics.],
   [`[docs]`], [`site`: `none` or `vitepress`. With `vitepress`, the spec plans a documentation site. See @docs-site.],
   [`[run]`], [`timeout_s` per command, and `flaky_runs`, how often new tests rerun after implementation.],
   [`[harness]`], [`max_concurrent` agents at once and `max_depth` of nesting.],
@@ -547,6 +547,22 @@ front matter support. Rust, no runtime dependencies beyond pulldown-cmark.]
 #warn[Without a passing build on the baseline, `sdlc gates` blocks the
 project, and `status` reports `blocked` until it passes.]
 
+== Review only, change nothing <review-only>
+
+#say[Use sdlc-review on this project. Full review only.]
+
+Invoking the review skill directly means a review and nothing else. On a
+project without `.sdlc/`, the agent runs `sdlc init --mode review`. Review
+mode skips the brief and the gate commands. It maps the repository, runs
+the nine researchers with a verifier for each, and writes
+`.sdlc/REVIEW.md`: confirmed findings by severity with file and line, the
+refuted ones, and open questions. Then `sdlc status` reports `done`, so the
+agent stops. No spec is written, no code changes, and nothing is
+committed.
+
+Through the orchestrator, say "use the sdlc skill in review mode" for the
+same result.
+
 == Audit an existing codebase
 
 #say[Use the sdlc skill in audit mode. I want a full review of this service,
@@ -558,12 +574,12 @@ result is `.sdlc/REVIEW.md`. The spec phase then turns every confirmed
 blocking finding into a story, and every other confirmed finding is owned
 or explicitly deferred in a change record.
 
-If you only want the report, stop after the review phase. `REVIEW.md` is
-the deliverable.
+If you only want the report, use review mode instead. See @review-only.
 
 == Review a branch, a diff, or a few paths
 
-Invoke the review skill directly.
+Invoke the review skill directly. It stops after the report, as in
+@review-only.
 
 #say[Use sdlc-review on the changes since main.]
 
@@ -799,7 +815,7 @@ action.
 #table(
   columns: (auto, 1fr),
   [Command], [Purpose],
-  [`init`], [Create `.sdlc/` with its `.gitignore` first, then the config, brief, and logs.],
+  [`init`], [Create `.sdlc/` with its `.gitignore` first, then the config, brief, and logs. `--mode` sets the mode in the new config.],
   [`status`], [Print the phase, target, next action, spec problems, warnings, and task table.],
   [`config-sha`], [Print the config hash that reports carry.],
   [`base`], [Print the clean revision a task or epic starts from. Refuses a dirty working copy.],
