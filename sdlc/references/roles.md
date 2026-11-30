@@ -78,6 +78,7 @@ task set, so output paths never overlap.
 | `task-splitter` | Independently committable tasks with scope, tests in scope, interface, risk, test_first, and depends_on. |
 | `trace-linker` | `specs/INDEX.md`, and an owner for every source finding and acceptance id. |
 | `docs-architect` | `specs/DOCS.md` for a documentation site: the identity, palette, typography, logo, signature component, site map, and example verification, following `docs-site.md`. |
+| `migration-architect` | `specs/MIGRATION.md` in rewrite mode: the strategy, the translation map, the inventory of every observable behavior with its fate, the parity approach, and the cutover, following `migration.md`. |
 | `perf-architect` | `specs/PERF.md`: workloads, measured reference numbers, stretch targets, the designs considered with estimates, the chosen design, and the floor estimate. |
 
 ## Spec critics
@@ -104,7 +105,8 @@ are spawned. Critics run in parallel against the same snapshot.
 | `security` | Input trust, secrets, authorization, unsafe calls. |
 | `tests` | Each covered criterion is proven, edge cases are tested, tests fail without the change, no flaky or order-dependent tests. Reads the mutation log when present. |
 | `standards` | The code rules in the engineering standard, and no new diagnostics in changed files from advisory commands. |
-| `design` | Root cause fixed rather than patched, every claimed limitation earned, fit with the existing architecture, no duplication, no speculative abstraction. |
+| `design` | Root cause fixed rather than patched, every claimed limitation earned, fit with the existing architecture, no duplication, no speculative abstraction. In rewrite mode, target idioms per the translation map instead of the source's habits. |
+| `parity` | Rewrite mode: every inventory item in the task's `ports` behaves like the original, parity fixtures were recorded from the original rather than written by hand, and `replace` rows behave as their note says. |
 | `perf` | Progress toward the targets in `PERF.md` and the brief, floor proofs for any target missed, hot-path complexity, I/O, and allocation, and `bench` and `size` results against the baseline. |
 | `integration` | Acceptance ids have code or test evidence, callers are updated, scope additions are justified, and documentation pages match any user-visible change. |
 | `docs` | Documentation tasks: accuracy against the code, verified examples, complete reference pages, links, and `style.md`. |
@@ -161,6 +163,9 @@ Every child starts with zero context. Its prompt contains:
   edits frozen tests. It adds dependencies only through
   `$SDLC run <round>/deps --dep`, and writes nothing under `.sdlc/` except
   its own report and receipts.
+- In rewrite mode, the test author takes expected behavior from the
+  original, never from its own reading of the spec. It records fixtures by
+  running the original, as `migration.md` describes.
 - The test author writes only under `Tests in scope` and uses only the
   `Interface`. Tests check behavior, not implementation details. They use no
   sleeps, wall-clock timing, network, shared state, or test order, and fix

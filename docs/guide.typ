@@ -287,9 +287,9 @@ verdict and never overrides it.
   [Group], [Roles and job],
   [Scouts], [`cartographer`, `pipewright`, `toolsmith`, `warden` map layout, data flow, commands, and risk surfaces.],
   [Researchers], [`atlas`, `bugcatcher`, `sentinel`, `racewatch`, `errorkeeper`, `apiguard`, `testprobe`, `perfwatch`, `supply` cover nine review dimensions.],
-  [Spec authors], [`epic-architect`, `storyteller`, `task-splitter`, `trace-linker` draft the spec at independent seams. `perf-architect` writes the performance plan and `docs-architect` the documentation plan when needed.],
+  [Spec authors], [`epic-architect`, `storyteller`, `task-splitter`, `trace-linker` draft the spec at independent seams. `migration-architect` writes the migration plan, `perf-architect` the performance plan, and `docs-architect` the documentation plan when needed.],
   [Spec critics], [`spec-logic`, `spec-coverage`, `spec-testability`, `spec-consistency`.],
-  [Task roles], [`test-author` writes failing tests. `builder` makes them pass. Critics `correctness`, `security`, `tests`, `standards`, `design`, `perf`, `integration`, `adversary`, and `supply` review. Documentation tasks use `docs` and `visual`.],
+  [Task roles], [`test-author` writes failing tests. `builder` makes them pass. Critics `correctness`, `security`, `tests`, `standards`, `design`, `perf`, `integration`, `adversary`, and `supply` review. Rewrites add `parity`. Documentation tasks use `docs` and `visual`.],
   [Shared], [`v-<role>` verifiers check findings. The `arbiter` gives final rulings.],
 )
 
@@ -424,7 +424,7 @@ warns when a critic model has no different verifier model.]
 #table(
   columns: (auto, 1fr),
   [Section], [What it controls],
-  [`mode`], [`build` goes from the brief to specs. `audit` adds a deep review first and builds specs from its findings. `rewrite` adds a performance plan with stretch targets and puts `perf` on every task.],
+  [`mode`], [`build` goes from the brief to specs. `audit` adds a deep review first and builds specs from its findings. `rewrite` is a migration to a new language or framework. It adds the migration and performance plans, parity tests, and the `parity` and `perf` critics.],
   [`[docs]`], [`site`: `none` or `vitepress`. With `vitepress`, the spec plans a documentation site. See @docs-site.],
   [`[run]`], [`timeout_s` per command, and `flaky_runs`, how often new tests rerun after implementation.],
   [`[harness]`], [`max_concurrent` agents at once and `max_depth` of nesting.],
@@ -683,15 +683,44 @@ start. `sdlc gates` handles this.
 When `test` itself is advisory, the red check needs `test_focused`. Set it,
 or the red-green guarantee is lost for that project.
 
-== Rewrite an existing tool for speed
+== Migrate to a new language or framework <migrate>
 
-#say[Use the sdlc skill in rewrite mode. Rewrite our log indexer in Rust. The
-current Python version indexes 10 GB in 14 minutes. Aim for 100x.]
+Use `rewrite` mode for any reimplementation: Go to Rust, Python to Rust,
+GPUI to egui, one ORM to another.
 
-The brief records the workload, the reference number, and the target. The
-`perf-architect` measures the original, explores designs, and writes
-`specs/PERF.md` with the floor estimate. Every task gets the `perf` critic,
-and set `bench` so it compares real numbers against the baseline.
+#say[Use the sdlc skill in rewrite mode. Port this service from Go to Rust.
+Keep every endpoint and error identical, and aim for 10x throughput.]
+
+#say[Use the sdlc skill in rewrite mode. Move the UI from GPUI to egui. Every
+screen and shortcut must keep working.]
+
+The original must sit inside the project tree, so agents can read and run
+it. An in-place migration already has it. For an original in another
+repository, commit a copy under `legacy/` first.
+
+Before any epic is drafted, two plans are written:
+
+- `specs/MIGRATION.md`, by the `migration-architect`. It holds the
+  *strategy*: replace in steps with both running, or at once. Next comes the
+  *translation map*, such as goroutines to tokio tasks or GPUI entities to
+  app state drawn each frame. Then the *inventory*: every observable
+  behavior of the original, from commands, flags, and endpoints to errors,
+  exit codes, and screens. Each item has a fate: `port`, `replace`, or
+  `drop`. Last come the parity approach and the *cutover*.
+- `specs/PERF.md`, by the `perf-architect`, with the original as the
+  reference to beat.
+
+`sdlc status` keeps the spec phase open until every `port` and `replace`
+item is owned by a task's `ports` list, and every `drop` and `replace` item
+has a reason. Nothing disappears without a decision.
+
+Tasks that port behavior are test-first, and their oracle is the original.
+The test author runs the original to record fixtures, runs both side by
+side, or generates inputs and compares. For a GUI it records screenshots
+and scripted interactions of every screen. The `parity` critic checks each
+ported item against the original, and `design` rejects code that keeps the
+source language's habits. The last epic switches over and deletes the
+original. The details are in `references/migration.md`.
 
 == Build a documentation site <docs-site>
 
@@ -818,6 +847,10 @@ action.
   [`each limitation needs what and the constraint`], [Name the constraint, or remove the limitation.],
   [`PERF.md is required`], [Rewrite mode or brief targets need the performance plan first.],
   [`DOCS.md is required`], [A documentation site needs its plan before the epics.],
+  [`MIGRATION.md is required`], [Rewrite mode needs the migration plan before the epics.],
+  [`INV-... is port but no task ports it`], [Add the id to a task's `ports`, or change its fate with a reason.],
+  [`INV-... is drop and needs a note`], [Say why the behavior is dropped, and log the decision.],
+  [`a task that ports behavior needs test_first`], [Porting tasks prove parity with failing tests first.],
 )
 
 = Files <files>
@@ -836,7 +869,7 @@ action.
   [`BLOCKED.md`], [the agent], [Parked work and what it needs.],
   [`gates/`], [script], [Baseline logs and receipts.],
   [`pr/`], [the agent], [Local PR drafts.],
-  [`specs/`], [the agent], [`INDEX.md`, `PERF.md`, `DOCS.md`, change records, and one directory per epic with stories, tasks, and verification records.],
+  [`specs/`], [the agent], [`INDEX.md`, `MIGRATION.md`, `PERF.md`, `DOCS.md`, change records, and one directory per epic with stories, tasks, and verification records.],
   [`runs/<run>/run.json`], [script], [Run kind, subject, task or epic.],
   [`runs/<run>/round-NN/`], [script, agents], [Snapshot, subject, roles, diff, receipts, reports, verifier checks, arbiter rulings, and `RECONCILED.md`.],
 )
@@ -852,6 +885,8 @@ The shared contracts live in the `sdlc` skill directory:
 - `references/templates.md`: templates for every file the agent writes.
 - `references/style.md`: the writing rules, banned phrases, and word limits.
 - `references/docs-site.md`: how documentation sites are built and judged.
+- `references/migration.md`: strategy, translation map, inventory, parity,
+  and cutover for rewrites.
 
 = Glossary
 
@@ -862,6 +897,8 @@ The shared contracts live in the `sdlc` skill directory:
 / Instance: One role on one model, such as `correctness@model-a`. Without an ensemble, the instance is the role.
 / Fix loop: A run that changes its subject until no blocking finding remains.
 / Floor proof: A profile plus a lower bound for the work, required before a performance target may be missed.
+/ Inventory: Every observable behavior of the original in a rewrite, each with a fate of port, replace, or drop.
+/ Parity test: A test whose expected result comes from running the original system.
 / Gate key: Any `[commands]` key except the tool keys `test_focused`, `mutate`, `e2e`, `bench`, and `size`.
 / Park: Moving a blocked task's work out of the working copy so other tasks can run.
 / Receipt: The JSON record `sdlc run` writes for every command, with the exit code and log hash.

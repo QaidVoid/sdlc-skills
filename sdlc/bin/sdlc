@@ -60,7 +60,7 @@ CITED_KINDS = {"scout", "researcher", "critic", "verifier", "arbiter"}
 FIXED_ROLES = {"builder": "builder", "test-author": "test-author", "arbiter": "arbiter"}
 COMMIT_TYPES = "feat|fix|refactor|perf|test|docs|build|ci|chore|style|revert"
 SUBJECT = re.compile(rf"^(?:{COMMIT_TYPES})(?:\([a-z0-9._/-]+\))?!?: \S.*$")
-ID_CODE = re.compile(r"\b(?:E\d{2}-[ST]\d{2}|TASK-\d+|STORY-\d+|AC-G?\d+)\b")
+ID_CODE = re.compile(r"\b(?:E\d{2}-[ST]\d{2}|TASK-\d+|STORY-\d+|AC-G?\d+|INV-\d+)\b")
 ID_SUBJECT = re.compile(r"\b(?:E\d{2}|S\d{2}|T\d{2}|F\d{3}|[ORSTXC]\d{4})\b")
 ID_WORDS = re.compile(
     r"\b(?:spec|epic|story|task|decision|finding)\s*#?-?\d+\b", re.IGNORECASE)
@@ -68,6 +68,8 @@ REF = re.compile(r"^(?P<path>.+?):(?P<a>\d+)(?:-(?P<b>\d+))?$")
 PLACEHOLDER = re.compile(r"^\s*(?:[-*]\s+)?<[^<>]+>\s*$", re.MULTILINE)
 DOCS_SECTIONS = ("Identity", "Palette", "Typography", "Logo", "Signature component", "Site map",
                  "Verification")
+MIGRATION_SECTIONS = ("Strategy", "Translation map", "Inventory", "Parity", "Cutover")
+FATES = ("port", "replace", "drop")
 PERF_SECTIONS = ("Workloads", "Reference", "Targets", "Designs considered", "Chosen design", "Floor")
 DEP_META = re.compile(r"[;&|<>`$\n\\]")
 SKIP_DIRS = {"node_modules", "target", "dist", "build", "__pycache__"}
@@ -597,6 +599,60 @@ def plan_problems(root: Path, name: str, sections: tuple[str, ...], reason: str)
     return problems
 
 
+def inventory_rows(root: Path) -> dict[str, dict[str, str]]:
+    """Parse the Inventory table of specs/MIGRATION.md into rows keyed by id."""
+    path = specs_dir(root) / "MIGRATION.md"
+    if not path.is_file():
+        return {}
+    header: list[str] = []
+    rows: dict[str, dict[str, str]] = {}
+    for line in md_section(path.read_text(encoding="utf-8"), "Inventory") or []:
+        if not line.strip().startswith("|") or re.fullmatch(r"\|[\s|:-]*\|", line.strip()):
+            continue
+        cells = [c.strip().strip("`") for c in line.strip().strip("|").split("|")]
+        if not header:
+            header = [c.lower() for c in cells]
+            continue
+        row = dict(zip(header, cells))
+        rows.setdefault(row.get("id", ""), row)
+    return rows
+
+
+def migration_problems(root: Path, tasks: list[dict]) -> list[str]:
+    label = f"{STATE}/specs/MIGRATION.md"
+    problems = plan_problems(root, "MIGRATION.md", MIGRATION_SECTIONS, "rewrite mode")
+    rows = inventory_rows(root)
+    if (specs_dir(root) / "MIGRATION.md").is_file() and not rows:
+        problems.append(f"{label}: the Inventory table has no rows")
+    owned: dict[str, str] = {}
+    for task in tasks:
+        ports = task.get("ports") or []
+        if not isinstance(ports, list):
+            problems.append(f"{task.get('id')}: ports must be a list of inventory ids")
+            continue
+        if ports and task.get("test_first") is not True:
+            problems.append(f"{task.get('id')}: a task that ports behavior needs test_first: true")
+        for item in ports:
+            if item not in rows:
+                problems.append(f"{task.get('id')}: ports names unknown inventory id {item}")
+            owned[str(item)] = str(task.get("id"))
+    for item, row in rows.items():
+        if not re.fullmatch(r"INV-\d{3,}", item):
+            problems.append(f"{label}: inventory id {item!r} must look like INV-001")
+            continue
+        fate = row.get("fate", "").lower()
+        if fate not in FATES:
+            problems.append(f"{label}: {item} fate must be one of {', '.join(FATES)}")
+        elif fate == "drop" or fate == "replace":
+            if not row.get("note"):
+                problems.append(f"{label}: {item} is {fate} and needs a note saying why")
+        if fate in ("port", "replace") and item not in owned:
+            problems.append(f"{label}: {item} is {fate} but no task ports it")
+        if fate == "drop" and item in owned:
+            problems.append(f"{label}: {item} is dropped but {owned[item]} ports it")
+    return problems
+
+
 def lint_specs(root: Path, cfg: dict) -> list[str]:
     """Return mechanical spec problems: missing fields, bad subjects, unknown or cyclic deps."""
     problems = []
@@ -664,13 +720,16 @@ def lint_specs(root: Path, cfg: dict) -> list[str]:
     if cfg.get("mode") == "rewrite" or brief_has_targets(root):
         problems.extend(plan_problems(root, "PERF.md", PERF_SECTIONS,
                                       "rewrite mode or brief performance targets"))
+    if cfg.get("mode") == "rewrite":
+        problems.extend(migration_problems(root, [t for t in tasks if "_error" not in t]))
     if section(cfg, "docs").get("site", "none") == "vitepress":
         problems.extend(plan_problems(root, "DOCS.md", DOCS_SECTIONS,
                                       '[docs] site is "vitepress"'))
         if not any(t.get("area") == "docs" for t in tasks):
             problems.append('[docs] site is "vitepress" but no task has area: docs')
     spec_files = (sorted(specs_dir(root).glob("E[0-9][0-9]-*/*.md"))
-                  + [specs_dir(root) / n for n in ("INDEX.md", "PERF.md", "DOCS.md")])
+                  + [specs_dir(root) / n for n in ("INDEX.md", "PERF.md", "DOCS.md",
+                                                   "MIGRATION.md")])
     for path in spec_files:
         if path.is_file() and not path.name.endswith(".VERIFICATION.md"):
             problems.extend(prose_problems(markdown_body(path), None, relpath(root, path)))
@@ -993,9 +1052,12 @@ def round_roles(root: Path, cfg: dict, run: dict, subject_changes: list[str]) ->
             raise Fail(f"task risk {task.get('risk')!r} has no entry in [review.task_critics]")
         else:
             roles = list(tiers[task["risk"]])
-    if (kind in ("T", "X") and cfg.get("mode") == "rewrite" and "perf" not in roles
-            and not (kind == "T" and read_frontmatter(root / run["task"]).get("area") == "docs")):
-        roles.append("perf")
+    task_data = read_frontmatter(root / run["task"]) if kind == "T" else {}
+    if cfg.get("mode") == "rewrite" and kind in ("T", "X") and task_data.get("area") != "docs":
+        if "perf" not in roles:
+            roles.append("perf")
+        if "parity" not in roles and (kind == "X" or task_data.get("ports")):
+            roles.append("parity")
     if kind in ("T", "X") and any(matches_any(p, manifest_globs(cfg)) for p in subject_changes):
         roles += [r for r in review.get("conditional_critics", []) if r not in roles]
     unknown = sorted(set(roles) - known_roles())

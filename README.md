@@ -103,6 +103,12 @@ action.
   hand-drawn SVG logo, a custom home page, and a signature component.
   Every code example on it is verified. See
   `sdlc/references/docs-site.md`.
+- **Migrations.** `rewrite` mode covers a new language or framework, such
+  as Go to Rust or GPUI to egui. A migration plan maps every observable
+  behavior of the original to a fate, and `status` blocks until each one is
+  owned or dropped with a reason. Parity tests take their expected outputs
+  from the original, and a `parity` critic checks them. See
+  `sdlc/references/migration.md`.
 - **Performance ambition.** Every brief states performance targets. A
   rewrite sets stretch targets against the original and plans designs in
   `specs/PERF.md`. A target is missed only with a floor proof.

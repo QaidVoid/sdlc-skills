@@ -32,6 +32,11 @@ Follow `$KIT/references/loop.md` for every round.
    `base_rev` is empty, run `$SDLC set <epic> base_rev=<printed revision>`.
 4. Run `$SDLC new-run T --task <task id>`.
 
+In rewrite mode, the test author and builder packets add
+`$KIT/references/migration.md` and `specs/MIGRATION.md`. For a task with
+`ports`, the test author records parity fixtures by running the original,
+and the `parity` critic reviews the round.
+
 For an `area: docs` task, the builder packet adds
 `$KIT/references/docs-site.md` and `specs/DOCS.md`, and the `docs` and
 `docs_verify` gate keys prove the site builds and its examples run. Give the

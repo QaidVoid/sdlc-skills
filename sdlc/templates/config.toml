@@ -4,8 +4,9 @@
 
 schema = "sdlc-config/2"
 # build: brief, orientation, spec, tasks. audit: adds a deep review first.
-# rewrite: build, plus a performance plan in specs/PERF.md with stretch
-# targets against the original, and the perf critic on every task.
+# rewrite: a reimplementation in a new language or framework. Adds the
+# migration plan in specs/MIGRATION.md with parity tests against the
+# original, and the performance plan in specs/PERF.md with stretch targets.
 mode = "build"
 
 [commands]

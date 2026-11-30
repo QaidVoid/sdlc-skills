@@ -96,6 +96,46 @@ code.>
 bandwidth or the minimum system calls.>
 ```
 
+## .sdlc/specs/MIGRATION.md
+
+Required in rewrite mode. Follow `$KIT/references/migration.md`. `sdlc
+status` checks every section and every inventory row.
+
+```markdown
+---
+schema: sdlc-migration/1
+---
+
+# Migration plan
+
+## Strategy
+
+<Replace in steps or at once, why, where the original lives, and the port
+order.>
+
+## Translation map
+
+| Source | Target |
+| --- | --- |
+| <source concept> | <target concept and why> |
+
+## Inventory
+
+| ID | Item | Kind | Fate | Note |
+| --- | --- | --- | --- | --- |
+| INV-001 | <observable behavior> | <command, flag, endpoint, screen> | port | |
+| INV-002 | <observable behavior> | <kind> | drop | <reason> |
+
+## Parity
+
+<How fixtures are recorded from the original, side-by-side runs, generated
+inputs, and screens.>
+
+## Cutover
+
+<The switch, the rollback, and what gets deleted.>
+```
+
 ## .sdlc/specs/DOCS.md
 
 Required when `[docs] site = "vitepress"`. Follow `$KIT/references/docs-site.md`.
@@ -228,6 +268,7 @@ area: code
 risk: medium
 test_first: true
 depends_on: []
+ports: []
 commit: ""
 ---
 
@@ -262,6 +303,9 @@ Write "none" when test_first is false.>
 
 <type>(<scope>): <imperative fact, at most 68 characters>
 ```
+
+`ports` lists the inventory ids from `MIGRATION.md` that the task
+implements, in rewrite mode. A task with ports needs `test_first: true`.
 
 `area` is `code` or `docs`. A `docs` task builds the documentation site and
 takes its critics from `[review] docs_critics`. Otherwise risk picks the

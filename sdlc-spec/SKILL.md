@@ -40,6 +40,12 @@ rules in `gates.md`.
    targets, runs first and alone. It measures the reference, sets stretch
    targets, explores designs, and writes `specs/PERF.md`. The epics follow
    its chosen design.
+   `migration-architect`, in rewrite mode, runs before the epics too. It
+   reads the original through the orientation and writes
+   `specs/MIGRATION.md` following `$KIT/references/migration.md`: strategy,
+   translation map, the inventory with a fate for every row, parity, and
+   cutover. Epics port leaves first and end with a cutover epic. Every
+   `port` or `replace` row is owned by a task's `ports`.
    `docs-architect`, when `[docs] site = "vitepress"`, also runs before the
    epics and writes `specs/DOCS.md` following
    `$KIT/references/docs-site.md`. The site gets its own epic of

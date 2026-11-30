@@ -696,6 +696,80 @@ class Engineering(unittest.TestCase):
         self.assertEqual(p.field(p.sdlc("status"), "phase"), "brief")
 
 
+class Migration(unittest.TestCase):
+    PLAN = """---
+schema: sdlc-migration/1
+---
+
+# Migration plan
+
+## Strategy
+
+Replace at once. The original lives in `legacy/`.
+
+## Translation map
+
+| Source | Target |
+| --- | --- |
+| Go interfaces | traits |
+
+## Inventory
+
+| ID | Item | Kind | Fate | Note |
+| --- | --- | --- | --- | --- |
+| INV-001 | `feature_x` returns 1 | function | port | |
+| INV-002 | `--legacy` flag | flag | drop | |
+| INV-003 | config file | file | replace | TOML instead of INI. |
+
+## Parity
+
+Fixtures recorded by running the original.
+
+## Cutover
+
+Delete `legacy/` in the last epic.
+"""
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+        config = self.p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('mode = "build"', 'mode = "rewrite"'))
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_inventory_must_be_owned_and_parity_reviews_ports(self) -> None:
+        p = self.p
+        p.spec(TASK.replace("depends_on: []", "depends_on: []\nports: [INV-001, INV-009]"))
+        out = p.sdlc("status")
+        self.assertIn("MIGRATION.md is required", out)
+        p.write(".sdlc/specs/MIGRATION.md", self.PLAN)
+        out = p.sdlc("status")
+        self.assertIn("INV-002 is drop and needs a note", out)
+        self.assertIn("INV-003 is replace but no task ports it", out)
+        self.assertIn("ports names unknown inventory id INV-009", out)
+        p.write(".sdlc/specs/MIGRATION.md", self.PLAN.replace("| drop | |", "| drop | Unused since 2019. |"))
+        task = p.root / ".sdlc/specs/E01-core/TASK-01-feature.md"
+        task.write_text(task.read_text().replace("ports: [INV-001, INV-009]", "ports: [INV-001, INV-003]")
+                        .replace("test_first: true", "test_first: false"))
+        self.assertIn("ports behavior needs test_first: true", p.sdlc("status"))
+        task.write_text(task.read_text().replace("test_first: false", "test_first: true"))
+        out = p.sdlc("status")
+        self.assertNotIn("MIGRATION.md", out)
+        self.assertNotIn("ports", out)
+        p.sdlc("set", "E01", "status=clean")
+        p.sdlc("gates")
+        rnd = p.root / p.field(p.sdlc("new-run", "T", "--task", "E01-T01"), "round")
+        p.write("src/lib.py", "x = 1\n")
+        roles = p.field(p.sdlc("snapshot", str(rnd)), "roles").split()
+        self.assertIn("parity", roles)
+        self.assertIn("perf", roles)
+
+    def test_inventory_ids_never_reach_commits(self) -> None:
+        self.p.spec(TASK.replace("feat(core): add feature function", "feat(core): port INV-001 behavior"))
+        self.assertIn("subject mentions a spec", self.p.sdlc("status"))
+
+
 class DocsSite(unittest.TestCase):
     def setUp(self) -> None:
         self.p = Project("jj")
