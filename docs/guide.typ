@@ -1,0 +1,746 @@
+// User guide for the SDLC skill pack. Build with: typst compile docs/guide.typ
+
+#let accent = rgb("#1f4e79")
+#let muted = luma(105)
+#let sans = "Noto Sans"
+
+#set document(title: "SDLC skill pack: user guide")
+#set page(
+  paper: "a4",
+  margin: (x: 2.2cm, top: 2.5cm, bottom: 2.2cm),
+  header: context {
+    if here().page() > 2 {
+      set text(font: sans, size: 7.5pt, fill: muted)
+      [SDLC skill pack #h(1fr) User guide]
+      v(-0.5em)
+      line(length: 100%, stroke: 0.4pt + luma(210))
+    }
+  },
+  footer: context {
+    if here().page() > 2 {
+      set text(font: sans, size: 7.5pt, fill: muted)
+      align(center, counter(page).display("1"))
+    }
+  },
+)
+#set text(font: "Libertinus Serif", size: 10.5pt, lang: "en")
+#set par(justify: true, leading: 0.64em, spacing: 1.05em)
+#set heading(numbering: "1.1")
+#set list(indent: 0.5em, body-indent: 0.5em)
+#set enum(indent: 0.5em, body-indent: 0.5em)
+
+#show heading: set text(font: sans, fill: accent)
+#show heading.where(level: 1): it => {
+  pagebreak(weak: true)
+  v(0.3em)
+  text(size: 19pt, it)
+  v(0.5em)
+}
+#show heading.where(level: 2): it => { v(0.5em); text(size: 13pt, it); v(0.2em) }
+#show heading.where(level: 3): it => { v(0.3em); text(size: 11pt, it) }
+
+#show raw: set text(font: "JetBrains Mono", size: 8.7pt)
+#show raw.where(block: false): box.with(
+  fill: luma(241), inset: (x: 2.5pt, y: 0pt), outset: (y: 2.5pt), radius: 2pt,
+)
+#show raw.where(block: true): block.with(
+  fill: luma(247), stroke: 0.5pt + luma(212), inset: 9pt, radius: 3pt, width: 100%,
+)
+
+#set table(
+  inset: (x: 6pt, y: 5pt),
+  stroke: (x, y) => if y == 0 { (bottom: 0.8pt + accent) } else { (bottom: 0.3pt + luma(212)) },
+  fill: (x, y) => if y == 0 { accent.lighten(92%) },
+)
+#show table.cell.where(y: 0): set text(font: sans, size: 8.5pt, weight: "bold", fill: accent)
+#show table: set text(size: 9.3pt)
+#show table: set par(justify: false)
+
+#let callout(label, color, body) = block(
+  width: 100%, inset: (x: 10pt, y: 8pt), radius: 2pt, breakable: true,
+  fill: color.lighten(93%), stroke: (left: 2.5pt + color),
+)[#set par(justify: false)
+#text(font: sans, size: 8pt, weight: "bold", fill: color, upper(label))#h(0.5em)#body]
+#let tip(body) = callout("Tip", rgb("#2e7d32"), body)
+#let warn(body) = callout("Watch out", rgb("#b71c1c"), body)
+#let note(body) = callout("Note", accent, body)
+#let say(body) = block(
+  width: 100%, inset: (x: 10pt, y: 8pt), radius: 3pt, breakable: false,
+  fill: rgb("#fff8e6"), stroke: 0.5pt + rgb("#e3c46d"),
+)[#text(font: sans, size: 7.5pt, weight: "bold", fill: rgb("#8a6a00"))[YOU SAY]#linebreak()#emph(body)]
+
+#let stage(name, out) = box(
+  inset: (x: 6pt, y: 5pt), radius: 3pt, stroke: 0.7pt + accent, fill: accent.lighten(93%),
+)[#text(font: sans, size: 8.5pt, weight: "bold", fill: accent, name)#linebreak()#text(font: sans, size: 7pt, fill: muted, out)]
+#let next = box(baseline: -40%, text(fill: accent, size: 13pt, sym.arrow.r))
+
+// Title page
+
+#page(header: none, footer: none)[
+  #v(4.5cm)
+  #text(font: sans, size: 32pt, weight: "bold", fill: accent)[SDLC skill pack]
+  #v(0.1cm)
+  #text(font: sans, size: 14pt, fill: muted)[User guide for agentic development, from brief to commit]
+  #v(0.8cm)
+  #line(length: 35%, stroke: 2.5pt + accent)
+  #v(0.8cm)
+  #block(width: 82%)[
+    #set text(size: 11pt)
+    How to run the pack in every common situation: building a feature,
+    starting from nothing, auditing a codebase, fixing a bug, resuming,
+    unblocking, tuning for speed or rigor, and publishing pull requests.
+    It ends with a command reference, a troubleshooting table, and a map of
+    every file the pack writes.
+  ]
+  #v(1fr)
+  #text(font: sans, size: 9pt, fill: muted)[#datetime.today().display("[day] [month repr:long] [year]")]
+]
+
+#page(header: none, footer: none)[
+  #outline(title: text(font: sans, fill: accent)[Contents], depth: 2, indent: auto)
+]
+#counter(page).update(1)
+
+= What the pack is
+
+The pack is ten skills for an AI coding agent plus one script. Together they
+take a project from a written request to reviewed, committed code with as
+little supervision as possible.
+
+You talk to one skill, `sdlc`. It reads the project state, works out the
+current phase, and hands each phase to its own skill. Those skills spawn
+fresh subagents for the actual work: scouts, researchers, test authors,
+builders, critics, verifiers, and an arbiter. Everything that needs no
+judgment, such as hashes, ids, paths, state changes, and the verdict of each
+review round, is done by the script `sdlc/bin/sdlc`. Agents call it instead
+of computing those things themselves, so they cannot get them wrong.
+
+== Why it produces fewer bugs
+
+- *Tests come first, from someone else.* A test author that never sees the
+  implementation writes tests from the acceptance criteria. They must fail
+  before any code is written, and they are frozen afterwards.
+- *Reviews run on a frozen snapshot.* Critics read a hashed copy of exactly
+  what the builder produced. Every finding quotes the exact line. The commit
+  gate refuses anything that differs from that snapshot by one byte.
+- *Every finding is checked.* An independent verifier confirms or refutes
+  each one against the code. An arbiter settles uncertain, repeated, or
+  disputed findings with a final ruling.
+- *Evidence is mechanical.* Commands run through `sdlc run`, which writes the
+  log and a receipt with the exit code and log hash. A report cannot claim a
+  pass the receipt does not show.
+- *The whole epic is reviewed at the end.* Tasks that are each clean can
+  still break each other, so a final review reads the epic's whole diff and
+  checks every acceptance criterion.
+
+== Why it needs little supervision
+
+- `sdlc status` always knows the next step, so the agent never stalls.
+- Reversible choices are made and logged in `DECISIONS.md` instead of asked.
+- Disputes go to the arbiter, not to you.
+- A blocked task is parked and work continues on everything that does not
+  depend on it.
+- Only critical and major findings block. Minor issues and nits become
+  follow-ups, triaged once per epic.
+
+You are asked only for things that are truly yours to decide: confirming the
+gate commands once, questions about intent, and permission to publish.
+
+= Installation
+
+== Requirements
+
+- An agent harness that loads skills from a directory and can spawn
+  subagents. The pack was written for kage, but uses nothing specific to it.
+- Python 3.11 or newer, with PyYAML.
+- jj (preferred) or git in the project. Without a VCS, only orientation,
+  review, and spec work can run.
+
+== Install the skills
+
+Copy all ten skill directories into one skills directory. They must be
+siblings, because every phase skill finds the shared files in the `sdlc`
+directory next to it.
+
+```sh
+cp -r sdlc sdlc-orient sdlc-review sdlc-spec sdlc-spec-review \
+      sdlc-gates sdlc-task sdlc-commit sdlc-close sdlc-pr \
+      ~/.config/kage/skills/
+python3 ~/.config/kage/skills/sdlc/bin/sdlc check-install ~/.config/kage/skills
+```
+
+`check-install` prints `PASS` when every skill is present, every name matches
+its directory, every referenced file exists, and every role in the config
+template is defined.
+
+#tip[In this guide, `sdlc <command>` is short for
+`python3 <skills>/sdlc/bin/sdlc <command>`. An alias saves typing when you
+inspect state by hand:
+`alias sdlc='python3 ~/.config/kage/skills/sdlc/bin/sdlc'`.]
+
+== Verify the pack itself
+
+From a checkout of the pack:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+The tests build throwaway jj and git repositories and drive the script end to
+end, including every reconcile verdict and the commit gate.
+
+= Core concepts
+
+== Phases
+
+The `sdlc` skill moves through these phases. `sdlc status` decides which one
+is current from the files in `.sdlc/`.
+
+#block(width: 100%, inset: (y: 4pt))[
+  #set par(justify: false, leading: 1.4em)
+  #stage("brief", "your request") #next
+  #stage("orient", "ORIENTATION.md") #next
+  #stage("configure", "gate commands") #next
+  #stage("review", "audit mode only") #next
+  #stage("spec", "epics, stories, tasks") #next
+  #stage("spec-review", "per epic") #next
+  #stage("gates", "VERIFY.md") #next
+  #stage("task", "tests, build, review") #next
+  #stage("commit", "one per task") #next
+  #stage("close", "per epic") #next
+  #stage("pr", "local drafts") #next
+  #stage("done", "summary")
+]
+
+`task` and `commit` repeat for every task. `close` runs when all tasks of an
+epic are committed. `pr` appears only when `[pr] cadence` asks for drafts.
+Two more phases can appear at any time: `blocked`, when nothing runnable
+remains, and `init`, before the project has a `.sdlc/` directory.
+
+== Runs and rounds
+
+Every review in the pack is a *run* made of *rounds*. A round has a fixed
+lifecycle:
+
++ The change happens first, in fix loops. A builder writes code, or the
+  orchestrator edits spec files.
++ `sdlc snapshot` freezes the round. It hashes every file, records the
+  subject under review, picks the roles to spawn, and writes the diff.
++ Gate commands run through `sdlc run` and leave receipts.
++ All roles run in parallel. Each writes one report.
++ A verifier checks every report that has a real finding.
++ `sdlc reconcile` validates everything and decides the verdict.
+
+There are five kinds of run.
+
+#table(
+  columns: (auto, auto, auto, 1fr),
+  [Kind], [Skill], [Loop], [Subject],
+  [`O`], [sdlc-orient], [research], [the whole repository],
+  [`R`], [sdlc-review], [research], [the repository, a path set, or changes since a revision],
+  [`S`], [sdlc-spec-review], [fix], [one epic's spec files],
+  [`T`], [sdlc-task], [fix], [the working-copy change of one task],
+  [`X`], [sdlc-close], [fix], [everything an epic changed since it started],
+)
+
+A *research loop* settles what is true. It ends when every finding is
+confirmed, refuted, or turned into an open question. A *fix loop* changes
+the subject until no confirmed finding at a blocking severity remains.
+
+== Verdicts
+
+`sdlc reconcile` is the only judge of a round. The orchestrator acts on its
+verdict and never overrides it.
+
+#table(
+  columns: (auto, 1fr),
+  [Verdict], [What happens next],
+  [`COMPLETE`], [The phase writes its output and moves on.],
+  [`REWORK`], [A new round starts. A fresh builder, or the orchestrator for specs, fixes every open item.],
+  [`RERUN`], [A report or receipt is missing or invalid. That role runs again with the validator's errors.],
+  [`ARBITRATE`], [The arbiter rules on uncertain, repeated, or disputed findings, then reconcile runs again.],
+  [`NEEDS_USER`], [Only you can answer. The task or epic is parked and work continues elsewhere.],
+  [`BLOCKED`], [`rounds_max` was reached with open items. The subject is parked like `NEEDS_USER`.],
+)
+
+== Severities
+
+#table(
+  columns: (auto, 1fr, auto),
+  [Severity], [Meaning], [Blocks by default],
+  [`critical`], [Wrong results, data loss, a security hole, a crash on a normal path.], [yes],
+  [`major`], [Wrong behavior on a realistic edge case, a missing required test, a broken contract.], [yes],
+  [`minor`], [A real but low-impact defect, or a maintainability problem with a concrete cost.], [no],
+  [`nit`], [Style or wording. Never verified. Goes to follow-ups.], [no],
+  [`info`], [Orientation scouts only. A verified structural fact.], [no],
+)
+
+`[review] block_on` decides which severities block.
+
+== Roles
+
+#table(
+  columns: (auto, 1fr),
+  [Group], [Roles and job],
+  [Scouts], [`cartographer`, `pipewright`, `toolsmith`, `warden` map layout, data flow, commands, and risk surfaces.],
+  [Researchers], [`atlas`, `bugcatcher`, `sentinel`, `racewatch`, `errorkeeper`, `apiguard`, `testprobe`, `supply` cover eight review dimensions.],
+  [Spec authors], [`epic-architect`, `storyteller`, `task-splitter`, `trace-linker` draft the spec at independent seams.],
+  [Spec critics], [`spec-logic`, `spec-coverage`, `spec-testability`, `spec-consistency`.],
+  [Task roles], [`test-author` writes failing tests. `builder` makes them pass. Critics `correctness`, `security`, `tests`, `standards`, `integration`, `adversary`, and `supply` review.],
+  [Shared], [`v-<role>` verifiers check findings. The `arbiter` gives final rulings.],
+)
+
+The full catalog, including each role's contract, is in
+`sdlc/references/roles.md`.
+
+== Where state lives
+
+All state is in `<project>/.sdlc/`. Its own `.gitignore` contains `*`, so
+neither jj nor git ever tracks it, and no file of your project is touched to
+ignore it. @files lists every file.
+
+= Configuration
+
+`sdlc init` copies the template to `.sdlc/config.toml`. Most projects only
+need `[commands]` filled in, and the first run proposes those for you.
+
+== Commands
+
+```toml
+[commands]
+build = "cargo build --all-targets"
+test = "cargo test --all-targets"
+verify = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings"]
+test_focused = "cargo test --all-targets -- {filter}"
+mutate = "cargo mutants --in-diff {diff}"
+e2e = ""
+```
+
+Every key is a *gate key* except three *tool keys*. Gate keys run on the
+baseline and on every task. You can add your own, such as `lint`.
+
+- `test_focused` runs only the named tests. `{filter}` is replaced with the
+  test author's filter, shell-quoted. It powers the red check before
+  implementation and the flaky check after it. Set it whenever your test
+  runner can filter.
+- `mutate` runs mutation testing and gives the `tests` critic hard evidence.
+  `{diff}` is replaced with the round's `diff.patch`. It never fails a round
+  by itself.
+- `e2e` is a gate when an epic closes.
+
+#table(
+  columns: (auto, 1fr),
+  [Runner], [`test_focused` value],
+  [cargo], [`cargo test --all-targets -- {filter}`],
+  [pytest], [`pytest -q -k {filter}`],
+  [go], [`go test ./... -run {filter}`],
+  [bun], [`bun test --test-name-pattern {filter}`],
+  [vitest], [`npx vitest run -t {filter}`],
+  [jest], [`npx jest -t {filter}`],
+)
+
+== Review settings
+
+```toml
+[review]
+rounds_max = 3
+block_on = ["critical", "major"]
+close_critics = ["integration", "correctness", "adversary"]
+
+[review.task_critics]
+low = ["correctness", "tests", "standards"]
+medium = ["correctness", "tests", "standards", "integration", "adversary"]
+high = ["correctness", "security", "tests", "standards", "integration", "adversary"]
+```
+
+The task splitter gives every task a risk. `low` is a local, easily
+reverted change. `medium` adds behavior or changes a contract. `high`
+touches security, data integrity, concurrency, migrations, money, or a
+public API. `supply` joins automatically whenever a manifest or lockfile
+changes.
+
+== Models
+
+```toml
+[models]
+builder = ""
+test_author = ""
+critic = ""
+adversary = ""
+verifier = ""
+arbiter = ""
+```
+
+Each value is a model id your harness understands. Empty means the harness
+default. The most valuable setting is a different model for `verifier` and
+`arbiter` than for `builder` and `critic`, because models that share a
+blind spot confirm each other's mistakes. `sdlc status` warns while critic
+and verifier are the same.
+
+#note[This only takes effect if your harness can choose a model per spawned
+agent. If it cannot, every role runs on the session model.]
+
+== Other sections
+
+#table(
+  columns: (auto, 1fr),
+  [Section], [What it controls],
+  [`mode`], [`build` goes from the brief to specs. `audit` adds a deep review first and builds specs from its findings.],
+  [`[run]`], [`timeout_s` per command, and `flaky_runs`, how often new tests rerun after implementation.],
+  [`[harness]`], [`max_concurrent` agents at once and `max_depth` of nesting.],
+  [`[pr]`], [`cadence`: `none`, `per_task`, or `per_epic`. `publish`: the exact command, run only on your explicit request.],
+  [`[dependencies]`], [`deny` list, `allow` hints, and `add_prefixes`, the package-manager commands a builder may use.],
+)
+
+Only `[commands]` and `[dependencies]` feed the config hash. Changing them
+invalidates in-flight reports and reruns the gates. Tuning anything else
+does not.
+
+== Recipes
+
+#table(
+  columns: (auto, 1fr),
+  [Goal], [Change],
+  [Faster and cheaper], [`rounds_max = 2`. Put `medium` tasks on the `low` critic list. Narrow `researchers` in audit mode. Leave `mutate` empty.],
+  [Maximum rigor], [Distinct verifier and arbiter models. `block_on` adds `"minor"`. `flaky_runs = 5`. Set `mutate`. Add `"security"` to `close_critics`.],
+  [Security-sensitive code], [Add `"security"` to the `low` and `medium` tiers, and to `close_critics`.],
+  [Legacy code with lint debt], [Nothing. Gates mark pre-existing failures advisory. See @lint-debt.],
+)
+
+= Workflows
+
+Each workflow starts with what you say to the agent. Use the skill name, or
+your harness's slash command for it. After that the agent runs on its own
+until it finishes, parks everything, or needs you.
+
+== Build a feature in an existing repository <build>
+
+This is the default case.
+
+#say[Use the sdlc skill. Add rate limiting to the public API: 100 requests
+per minute per key, configurable, with a 429 and a Retry-After header when
+exceeded.]
+
+What happens:
+
++ `sdlc init` creates `.sdlc/`, and the agent writes your request into
+  `BRIEF.md` with acceptance criteria it can test.
++ Four scouts map the repository. Their claims are verified, and the agent
+  writes `ORIENTATION.md`.
++ The agent proposes `[commands]` from what `toolsmith` found and *asks you
+  once* to confirm them.
++ Specs are drafted, then reviewed per epic until no blocking finding
+  remains.
++ `sdlc gates` records the baseline.
++ For each task: tests are written and shown to fail, the builder makes
+  them pass, critics review, and a commit is made once the round is
+  `COMPLETE`.
++ When an epic's tasks are committed, follow-ups are triaged and the whole
+  epic is reviewed.
++ The agent summarizes the commits, decisions, and open follow-ups.
+
+#tip[Write acceptance criteria as observable outcomes, such as "a 101st
+request within a minute returns 429". They become the test author's input,
+so vague criteria produce weak tests.]
+
+== Start a new project from nothing
+
+Orientation needs something to map, and the gates need a build that passes.
+Give the agent a minimal skeleton first.
+
++ Create the repository and a skeleton that builds and has one passing
+  test: `cargo init`, `bun init`, `uv init`, or similar.
++ Commit it: `jj commit -m "chore: initial skeleton"`.
++ Then ask for the project as in @build.
+
+#say[Use the sdlc skill. Build a CLI that converts Markdown to HTML with
+front matter support. Rust, no runtime dependencies beyond pulldown-cmark.]
+
+#warn[Without a passing build on the baseline, `sdlc gates` blocks the
+project, and `status` reports `blocked` until it passes.]
+
+== Audit an existing codebase
+
+#say[Use the sdlc skill in audit mode. I want a full review of this service,
+then fix everything critical and major.]
+
+With `mode = "audit"`, a deep review runs after orientation. Eight
+researchers read the code in parallel, and every finding is verified. The
+result is `.sdlc/REVIEW.md`. The spec phase then turns every confirmed
+blocking finding into a story, and every other confirmed finding is owned
+or explicitly deferred in a change record.
+
+If you only want the report, stop after the review phase. `REVIEW.md` is
+the deliverable.
+
+== Review a branch, a diff, or a few paths
+
+Invoke the review skill directly.
+
+#say[Use sdlc-review on the changes since main.]
+
+#say[Use sdlc-review on src/auth and src/session only, focusing on security.]
+
+The agent starts an `R` run with `--since` or `--subject`. Researchers read
+only that target, but keep their full dimensions. A target too large for
+one agent is split into one run per top-level module.
+
+#note[`sdlc-review` reads `ORIENTATION.md` for its module map. Run
+orientation first on an unfamiliar repository. It is cached and reused.]
+
+== Fix a bug
+
+Describe the bug as behavior, with a reproduction.
+
+#say[Use the sdlc skill. Exporting a report with an empty date range
+crashes with an index error. Steps: open Reports, clear both dates, press
+Export. Expected: an empty CSV with headers.]
+
+The bug becomes a `test_first` task. The test author writes a test that
+reproduces the crash, and the red run proves it fails before the fix. The
+builder fixes it, and that test becomes the regression test.
+
+== Resume after an interruption
+
+Sessions end, context fills up, machines restart. Nothing is lost.
+
+#say[Use the sdlc skill and continue.]
+
+The agent reads `HANDOFF.md`, asks `sdlc status` for the phase, and resumes
+the active task from its latest round. Reports already written and
+validated are kept.
+
+== Unblock parked work
+
+When a task cannot proceed, the agent parks it with `sdlc park`. That
+command moves the task's changes out of the working copy, so other tasks can
+start, marks the task `blocked`, and records a `restore` command in its
+frontmatter. The reason and the exact question go into `.sdlc/BLOCKED.md`.
+
+To unblock:
+
++ Read `.sdlc/BLOCKED.md`. Each entry names the task, the reason, the
+  question, and the restore command.
++ Answer the question. Edit the brief or the spec, or just tell the agent.
++ Ask the agent to resume that task.
+
+#say[E01-T04 is unblocked: tokens expire after 15 minutes, not 60. Resume
+it.]
+
+The agent restores the parked work, reopens the task with
+`sdlc new-round --reopen`, and continues with a fresh builder.
+
+A `## project` entry in `BLOCKED.md` means nothing at all can run, for
+example a failing build on the baseline. Fix the cause, delete the entry,
+and ask the agent to continue.
+
+== Change the gate commands mid-project
+
+Edit `[commands]` in `.sdlc/config.toml`. The config hash changes, so
+`status` returns to the gates phase. `sdlc gates` reruns on the base
+revision, in a temporary workspace if the working copy has changes. The
+active task's reports now carry a stale hash, so the agent reopens the task
+with a new round and reviews it again.
+
+== Add a dependency
+
+Builders may add dependencies only through the package manager, recorded
+with a receipt:
+
+```sh
+sdlc run .sdlc/runs/T0004-e01-t03/round-01/deps --dep "cargo add serde --features derive"
+```
+
+The command must start with a prefix from `[dependencies] add_prefixes` and
+may not chain shell operators. The `supply` critic then checks necessity,
+maintenance, and cost. The commit gate refuses a manifest or lockfile change
+without a receipt. With a receipt, every manifest and lockfile path is in
+scope, so `Cargo.lock` may change alongside `Cargo.toml`.
+
+== Draft and publish pull requests
+
+Set the cadence:
+
+```toml
+[pr]
+cadence = "per_epic"
+publish = "git push -u origin HEAD && gh pr create --fill"
+```
+
+With `per_task` or `per_epic`, the agent writes local drafts to `.sdlc/pr/`.
+They contain the title, what changed and why, the commits, the test plan with
+receipt exit codes, and remaining risk. Nothing is pushed.
+
+#say[Publish the PR draft for E01.]
+
+Only an explicit request in the current session publishes, and the agent
+confirms before running a command that pushes. A config value never counts
+as a request.
+
+#tip[With jj, push with `jj git push --change @-`, which creates a
+bookmark, then open the pull request for that bookmark. A small wrapper
+script you trust is the cleanest `publish` value.]
+
+== Work with lint debt or failing tests <lint-debt>
+
+Real repositories often fail `clippy` or have broken tests before you
+start. `sdlc gates` handles this.
+
+- A failing `build` blocks, because nothing can be verified without it.
+- Any other failing key becomes *advisory*. Its failures stop blocking
+  tasks, the `standards` critic checks that changed files add no new
+  diagnostics, and the agent logs a decision and a follow-up to pay down
+  the debt.
+
+When `test` itself is advisory, the red check needs `test_focused`. Set it,
+or the red-green guarantee is lost for that project.
+
+== Large repositories and monorepos
+
+- Orientation hashes every tracked file once per run. That is fast even for
+  large trees.
+- For deep review, ask for one run per module, or let the agent split by the
+  orientation's module map.
+- Keep tasks small. A task touching many modules gets slow, noisy reviews.
+  The task splitter is told to split anything that cannot be committed
+  alone.
+
+== git, jj, or no VCS
+
+The script detects the VCS on every call, with `jj root` first and then
+git, and never mixes the two.
+
+- *jj:* if `snapshot.auto-track` is not `all()`, new files must be tracked
+  with `jj file track` before each snapshot. `status` warns about this.
+- *git:* untracked files count as changes, so new files are reviewed and
+  committed without extra steps.
+- *No VCS:* orientation, review, and specs work. Tasks, commits, and epic
+  close need a VCS. Run `jj git init` first.
+
+== Drive one phase by hand
+
+Every phase skill can be invoked directly, and every script command can be
+run by hand. That is useful for inspecting state or debugging a stuck round.
+
+```sh
+sdlc status                                   # phase, target, warnings, task table
+sdlc check-report .sdlc/runs/T0004-e01-t03/round-02/correctness.md
+sdlc reconcile .sdlc/runs/T0004-e01-t03/round-02
+less .sdlc/runs/T0004-e01-t03/round-02/RECONCILED.md
+```
+
+`RECONCILED.md` has a human-readable body: open items with their fixes,
+pending arbitration, follow-ups, missing reports, and every validation
+error.
+
+= What you review as a human
+
+The pack runs on its own, but a few files are written for you.
+
+#table(
+  columns: (auto, auto, 1fr),
+  [File], [When], [Why],
+  [`config.toml`], [once, at configure], [Confirm the gate commands. Everything rests on them.],
+  [`BRIEF.md`], [at the start], [Check that the acceptance criteria say what you mean.],
+  [`specs/`], [optional, after spec review], [Skim the epics and task scopes for a large project.],
+  [`DECISIONS.md`], [any time], [Every choice made without asking, with how to undo it.],
+  [`BLOCKED.md`], [when told], [The questions only you can answer.],
+  [`FOLLOWUPS.md`], [at epic close], [Non-blocking findings and their triage.],
+  [the commits], [at the end], [One semantic commit per task, already reviewed.],
+)
+
+= Command reference
+
+All commands accept `--root <dir>`. Without it, the project root is the
+nearest directory that holds `.sdlc/config.toml`. Exit code 0 is success,
+1 is a failed check, and 2 is an error such as a missing file or a refused
+action.
+
+#table(
+  columns: (auto, 1fr),
+  [Command], [Purpose],
+  [`init`], [Create `.sdlc/` with its `.gitignore` first, then the config, brief, and logs.],
+  [`status`], [Print the phase, target, next action, spec problems, warnings, and task table.],
+  [`config-sha`], [Print the config hash that reports carry.],
+  [`base`], [Print the clean revision a task or epic starts from. Refuses a dirty working copy.],
+  [`new-run KIND`], [Create the next run with `round-01`. `--task` for `T`. `--epic` for `S` and `X`. `--slug`, `--since`, `--subject` for `R`.],
+  [`new-round RUN`], [Open the next round after `REWORK`. `--reopen` also allows it after a failed commit gate, a park, or a config change.],
+  [`snapshot ROUND`], [Freeze the round and print the baseline hash and the roles to spawn.],
+  [`freeze FILE PATHS`], [Hash test files. With `--check`, report any that changed.],
+  [`run OUT KEY`], [Run a `[commands]` key and write logs and receipts. `--filter`, `--repeat N`. `--dep CMD` adds a dependency. `--publish` runs `[pr] publish`.],
+  [`gates`], [Run every gate key on the base revision and write `VERIFY.md`.],
+  [`check-report FILES`], [Validate reports and print every problem in each.],
+  [`reconcile ROUND`], [Validate the round, decide the verdict, write `RECONCILED.md`, and append follow-ups.],
+  [`set FILE key=value`], [Change frontmatter in a task, epic, or PR draft. Accepts a task or epic id in place of a path.],
+  [`park TASK`], [Set a task's work aside, mark it blocked, and print the restore command.],
+  [`check-commit TASK`], [Run the commit gate and print the exact commit command on success.],
+  [`record-commit TASK`], [Verify the new commit against the review, mark the task committed, and write `VERIFICATION.md`.],
+  [`check-install DIR`], [Verify an installed pack.],
+)
+
+= Troubleshooting
+
+#table(
+  columns: (1.15fr, 1fr),
+  [Message], [Meaning and fix],
+  [`working copy has changes ... set them aside first`], [A task must start clean. Commit or stash your own work, or let the agent park the previous task.],
+  [`quote does not match ... the quote is at line N`], [The line number is off. Use the line the validator names.],
+  [`... changed after the snapshot`], [A file changed after `snapshot`. Edits belong to the next round.],
+  [`coverage.paths misses subject files`], [The critic did not cover every changed file. It must read and list them.],
+  [`baseline must be ...` or `config_sha must be ...`], [The report is from another round, or the config changed. Rewrite it with the printed values.],
+  [`a new round follows REWORK only`], [Use `--reopen` after a failed commit gate, a park, or a config change.],
+  [`the command modified reviewed files`], [A gate command, often a formatter, rewrote code. The change goes to the next builder round.],
+  [`files outside the task scope`], [The builder touched more than planned. It lists `scope_additions` with reasons, and the agent adds accepted ones to the task.],
+  [`manifest changed without an sdlc run --dep receipt`], [A manifest was hand-edited. Undo it and add the dependency with the package manager through `sdlc run --dep`.],
+  [`frozen test changed without an upheld dispute`], [The builder edited a frozen test. It must restore the test and use `test_disputes` instead.],
+  [`test_first task has no failing red run recorded`], [The red check never ran or never failed. Run it before building.],
+  [`subject mentions a spec, task, finding, or run id`], [Rewrite the commit subject as the underlying fact.],
+  [`critic and verifier use the same model`], [A warning. Set different models in `[models]` if your harness supports it.],
+  [`jj snapshot.auto-track is ...`], [Track new files with `jj file track` before each snapshot.],
+)
+
+= Files <files>
+
+#table(
+  columns: (auto, auto, 1fr),
+  [Path in `.sdlc/`], [Written by], [Contents],
+  [`config.toml`], [you, the agent], [Project configuration.],
+  [`BRIEF.md`], [the agent], [The request, non-goals, acceptance, constraints.],
+  [`HANDOFF.md`], [the agent], [Kit path, last action, notes for the next session.],
+  [`ORIENTATION.md`], [the agent], [The verified repository map and commands.],
+  [`REVIEW.md`], [the agent], [The latest deep review.],
+  [`VERIFY.md`], [script], [Baseline gate results, with advisory and blocking keys.],
+  [`DECISIONS.md`], [the agent], [Choices made without asking.],
+  [`FOLLOWUPS.md`], [script, the agent], [Non-blocking findings and their triage.],
+  [`BLOCKED.md`], [the agent], [Parked work and what it needs.],
+  [`gates/`], [script], [Baseline logs and receipts.],
+  [`pr/`], [the agent], [Local PR drafts.],
+  [`specs/`], [the agent], [`INDEX.md`, change records, and one directory per epic with stories, tasks, and verification records.],
+  [`runs/<run>/run.json`], [script], [Run kind, subject, task or epic.],
+  [`runs/<run>/round-NN/`], [script, agents], [Snapshot, subject, roles, diff, receipts, reports, verifier checks, arbiter rulings, and `RECONCILED.md`.],
+)
+
+The shared contracts live in the `sdlc` skill directory:
+
+- `references/loop.md`: the round lifecycle and how verdicts are decided.
+- `references/schema.md`: every report field the validator checks.
+- `references/roles.md`: the role catalog, model groups, and contracts.
+- `references/gates.md`: VCS rules, gates, the commit gate, dependency
+  policy, and the code rules.
+- `references/layout.md`: the file tree, ids, ownership, and state machines.
+- `references/templates.md`: templates for every file the agent writes.
+
+= Glossary
+
+/ Advisory key: A gate key that already failed on the baseline. It no longer blocks, but critics check that changed files add no new diagnostics.
+/ Arbiter: The role that gives one final ruling on an uncertain, repeated, or disputed finding.
+/ Baseline: The revision a task starts from, and the gate results recorded on it.
+/ Finding key: `role#F001`, unique within a round.
+/ Fix loop: A run that changes its subject until no blocking finding remains.
+/ Gate key: Any `[commands]` key except `test_focused`, `mutate`, and `e2e`.
+/ Park: Moving a blocked task's work out of the working copy so other tasks can run.
+/ Receipt: The JSON record `sdlc run` writes for every command, with the exit code and log hash.
+/ Red run: The test run before implementation that must fail.
+/ Research loop: A run that settles what is true without changing anything.
+/ Snapshot: The hashed state of every file at the start of a round's review.
+/ Subject: The files under review in a round.

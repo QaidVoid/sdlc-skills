@@ -23,6 +23,16 @@ All skills must be siblings. The `sdlc` directory holds the orchestrator
 skill, the shared references, the templates, and the `bin/sdlc` script.
 The script needs Python 3.11 or newer and PyYAML.
 
+## Guide
+
+`docs/guide.typ` is the full user guide: concepts, configuration, a
+workflow for each common situation, a command reference, and
+troubleshooting. Build the PDF with:
+
+```
+typst compile docs/guide.typ
+```
+
 ## Quickstart
 
 Invoke the `sdlc` skill in the project with your request. It runs
