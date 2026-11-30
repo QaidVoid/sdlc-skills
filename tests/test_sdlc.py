@@ -696,6 +696,40 @@ class Engineering(unittest.TestCase):
         self.assertEqual(p.field(p.sdlc("status"), "phase"), "brief")
 
 
+class Scratch(unittest.TestCase):
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_commands_and_gates_use_project_scratch_not_system_tmp(self) -> None:
+        p = self.p
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace(
+            "[commands]\n", "[commands]\nprobe = \"sh -c 'echo $TMPDIR; touch $TMPDIR/x'\"\n", 1))
+        out_dir = p.root / ".sdlc/probe"
+        p.sdlc("run", str(out_dir), "probe")
+        logged = (out_dir / "probe-1.log").read_text().strip()
+        self.assertTrue(logged.startswith(str(p.root / ".sdlc/tmp/run-probe-")), logged)
+        self.assertFalse(Path(logged).exists())
+        p.spec()
+        p.sdlc("set", "E01", "status=clean")
+        p.write("src/dirty.py", "x = 1\n")
+        out = p.sdlc("gates")
+        self.assertIn(str(p.root / ".sdlc/tmp/gates-"), out)
+        self.assertEqual(list((p.root / ".sdlc/tmp").iterdir()), [])
+
+    def test_tmp_creates_and_cleans_scratch_dirs(self) -> None:
+        p = self.p
+        made = Path(p.sdlc("tmp", "notes").strip())
+        self.assertEqual(made.parent, p.root / ".sdlc/tmp")
+        self.assertTrue(made.name.startswith("notes-"))
+        self.assertNotIn(".sdlc", p.sh("jj", "file", "list").stdout)
+        p.sdlc("tmp", "--clean")
+        self.assertFalse((p.root / ".sdlc/tmp").exists())
+
+
 class ReviewMode(unittest.TestCase):
     def setUp(self) -> None:
         self.p = Project("jj")

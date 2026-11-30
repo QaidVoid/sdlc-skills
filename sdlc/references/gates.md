@@ -24,8 +24,13 @@ Ask the user to set unrelated changes aside rather than committing them.
 `test_focused`, `mutate`, `e2e`, `bench`, and `size`, on the base revision.
 It also runs `bench` and `size` when they are set, as a baseline for the
 `perf` critic. They never block. With a dirty
-working copy it uses a temporary jj workspace or git worktree, so it never
-needs the user to set work aside. It writes logs and receipts to
+working copy it uses a temporary jj workspace or git worktree under
+`.sdlc/tmp/`, so it never needs the user to set work aside.
+
+Nothing in the pack writes to `/tmp`. `sdlc run` points `TMPDIR`, `TMP`,
+and `TEMP` at a fresh directory under `.sdlc/tmp/` for each command and
+deletes it afterwards, so test suites that make temporary files keep them
+in the project. It writes logs and receipts to
 `.sdlc/gates/` and the results to `.sdlc/VERIFY.md`.
 
 - A failing `build` blocks, and `sdlc status` reports `blocked` until the

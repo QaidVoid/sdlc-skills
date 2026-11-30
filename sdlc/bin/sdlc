@@ -355,6 +355,17 @@ def read_manifest(path: Path) -> dict[str, tuple[str, int]]:
     return entries
 
 
+def scratch_dir(root: Path) -> Path:
+    return root / STATE / "tmp"
+
+
+def scratch(root: Path, prefix: str) -> Path:
+    """Create a fresh scratch directory under .sdlc/tmp. Nothing goes to the system temp dir."""
+    base = scratch_dir(root)
+    base.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=prefix, dir=base))
+
+
 def runs_dir(root: Path) -> Path:
     return root / STATE / "runs"
 
@@ -912,6 +923,8 @@ def cmd_status(args: argparse.Namespace) -> int:
         warnings.append("a critic model has no different verifier model. Their misses will correlate")
     if vcs == "none":
         warnings.append("no VCS: task, commit, and close phases cannot run")
+    if phase in ("done", "blocked") and scratch_dir(root).is_dir() and any(scratch_dir(root).iterdir()):
+        warnings.append(f"{STATE}/tmp still holds scratch files. Run `sdlc tmp --clean`")
     for line in problems:
         print(f"problem: {line}")
     for line in warnings:
@@ -1157,11 +1170,13 @@ def cmd_freeze(args: argparse.Namespace) -> int:
     return 0
 
 
-def execute(command: str, root: Path, log: Path, timeout: int) -> tuple[int, bool, float]:
+def execute(command: str, cwd: Path, log: Path, timeout: int,
+            tmpdir: Path) -> tuple[int, bool, float]:
     start = time.monotonic()
+    env = dict(os.environ, TMPDIR=str(tmpdir), TMP=str(tmpdir), TEMP=str(tmpdir))
     with log.open("wb") as handle:
-        proc = subprocess.Popen(command, shell=True, cwd=root, stdin=subprocess.DEVNULL,
-                                stdout=handle, stderr=subprocess.STDOUT,
+        proc = subprocess.Popen(command, shell=True, cwd=cwd, stdin=subprocess.DEVNULL,
+                                stdout=handle, stderr=subprocess.STDOUT, env=env,
                                 start_new_session=True)
         try:
             code, timed_out = proc.wait(timeout=timeout), False
@@ -1185,7 +1200,11 @@ def run_commands(root: Path, cfg: dict, out: Path, key: str, commands: list[str]
         for attempt in range(1, repeat + 1):
             name = f"{key}-{index}" + (f"-{attempt}" if repeat > 1 else "")
             log = out / f"{name}.log"
-            code, timed_out, duration = execute(command, cwd or root, log, timeout)
+            tmpdir = scratch(root, f"run-{key}-")
+            try:
+                code, timed_out, duration = execute(command, cwd or root, log, timeout, tmpdir)
+            finally:
+                shutil.rmtree(tmpdir, ignore_errors=True)
             receipt = {
                 "schema": "sdlc-receipt/1", "key": key, "command": command,
                 "exit_code": code, "timed_out": timed_out, "duration_s": duration,
@@ -1260,7 +1279,7 @@ def base_checkout(root: Path, vcs: str) -> Iterator[Path]:
     if vcs == "none" or not changed_files(root, vcs):
         yield root
         return
-    tmp = Path(tempfile.mkdtemp(prefix="sdlc-gates-"))
+    tmp = scratch(root, "gates-")
     workdir = tmp / "ws"
     name = f"sdlc-gates-{os.getpid()}"
     try:
@@ -2230,6 +2249,28 @@ def cmd_record_commit(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_tmp(args: argparse.Namespace) -> int:
+    """Print a fresh scratch directory under .sdlc/tmp, or remove them all with --clean."""
+    root = find_root(args.root)
+    if args.clean:
+        vcs = detect_vcs(root)
+        if vcs == "jj":
+            for line in lines_of(capture(["jj", "workspace", "list"], root, check=False)):
+                name = line.split(":", 1)[0].strip()
+                if name.startswith("sdlc-gates-"):
+                    capture(["jj", "workspace", "forget", name], root, check=False)
+        shutil.rmtree(scratch_dir(root), ignore_errors=True)
+        if vcs == "git":
+            capture(["git", "worktree", "prune"], root, check=False)
+        print(f"removed {STATE}/tmp")
+        return 0
+    name = args.name or "scratch"
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+        raise Fail(f"name must be lowercase words joined by hyphens, got {name!r}")
+    print(scratch(root, f"{name}-"))
+    return 0
+
+
 def cmd_park(args: argparse.Namespace) -> int:
     """Set a task's uncommitted work aside, mark it blocked, and print how to restore it."""
     root = find_root(args.root)
@@ -2391,6 +2432,9 @@ def main() -> int:
     p.add_argument("task")
     p = add("lint-prose", cmd_lint_prose, "check Markdown files against the writing rules")
     p.add_argument("files", nargs="+")
+    p = add("tmp", cmd_tmp, "print a fresh scratch directory under .sdlc/tmp")
+    p.add_argument("name", nargs="?", help="short prefix for the directory")
+    p.add_argument("--clean", action="store_true", help="remove every scratch directory")
     p = add("park", cmd_park, "set a task's work aside and mark it blocked")
     p.add_argument("task")
     p = add("check-install", cmd_check_install, "verify an installed skill pack")

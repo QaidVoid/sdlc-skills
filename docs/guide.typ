@@ -302,6 +302,11 @@ All state is in `<project>/.sdlc/`. Its own `.gitignore` contains `*`, so
 neither jj nor git ever tracks it, and no file of your project is touched to
 ignore it. @files lists every file.
 
+Scratch files stay in the project too. Agents get scratch directories from
+`sdlc tmp`, commands run with `TMPDIR` pointed at `.sdlc/tmp/`, and the
+checkout `sdlc gates` makes for a dirty working copy lives there. Nothing
+fills `/tmp`, and `sdlc tmp --clean` empties the space after every commit.
+
 = Configuration
 
 `sdlc init` copies the template to `.sdlc/config.toml`. Most projects only
@@ -829,6 +834,7 @@ action.
   [`reconcile ROUND`], [Validate the round, decide the verdict, write `RECONCILED.md`, and append follow-ups.],
   [`set FILE key=value`], [Change frontmatter in a task, epic, or PR draft. Accepts a task or epic id in place of a path.],
   [`park TASK`], [Set a task's work aside, mark it blocked, and print the restore command.],
+  [`tmp [NAME]`], [Print a fresh scratch directory under `.sdlc/tmp/`. `--clean` removes them all.],
   [`lint-prose FILES`], [Check Markdown files against the writing rules in `style.md`.],
   [`check-commit TASK`], [Run the commit gate and print the exact commit command on success.],
   [`record-commit TASK`], [Verify the new commit against the review, mark the task committed, and write `VERIFICATION.md`.],
@@ -885,6 +891,7 @@ action.
   [`BLOCKED.md`], [the agent], [Parked work and what it needs.],
   [`gates/`], [script], [Baseline logs and receipts.],
   [`pr/`], [the agent], [Local PR drafts.],
+  [`tmp/`], [script, agents], [Scratch space. Removed by `sdlc tmp --clean` after each commit.],
   [`specs/`], [the agent], [`INDEX.md`, `MIGRATION.md`, `PERF.md`, `DOCS.md`, change records, and one directory per epic with stories, tasks, and verification records.],
   [`runs/<run>/run.json`], [script], [Run kind, subject, task or epic.],
   [`runs/<run>/round-NN/`], [script, agents], [Snapshot, subject, roles, diff, receipts, reports, verifier checks, arbiter rulings, and `RECONCILED.md`.],

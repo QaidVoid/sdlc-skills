@@ -22,6 +22,7 @@ snapshot never sees the rest.
     BLOCKED.md              parked work and what it needs
     gates/                  baseline logs and receipts
     pr/PR-<scope>.md        local PR drafts
+    tmp/                    scratch space: agent scratch dirs, command TMPDIR, gate checkouts
     runs/
       T0003-e01-t02/
         run.json
@@ -82,6 +83,7 @@ Slugs are lowercase words joined by hyphens, at most five words.
 | `FOLLOWUPS.md` | `sdlc reconcile` appends, and the orchestrator marks triage |
 | spec files during drafting | the drafting agent that owns that file |
 | spec files after drafting | the orchestrator |
+| `tmp/` | `sdlc tmp` hands out directories, and `sdlc tmp --clean` removes them |
 | `BRIEF.md`, `HANDOFF.md`, `ORIENTATION.md`, `REVIEW.md`, `DECISIONS.md`, `BLOCKED.md`, `pr/` | the orchestrator |
 
 Frontmatter state changes go through `sdlc set` or `sdlc park`, never a

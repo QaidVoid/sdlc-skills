@@ -48,7 +48,7 @@ judgment calls it cannot.
 | `close` | Invoke `sdlc-close` for the target epic. |
 | `pr` | Invoke `sdlc-pr` for the target. |
 | `blocked` | Report `.sdlc/BLOCKED.md` to the user and stop. |
-| `done` | Summarize the commits, open follow-ups, and decisions for the user. In review mode, summarize `REVIEW.md` and change nothing. |
+| `done` | Run `$SDLC tmp --clean`. Summarize the commits, open follow-ups, and decisions for the user. In review mode, summarize `REVIEW.md` and change nothing. |
 
 ## 2. Run autonomously
 
@@ -109,5 +109,9 @@ Follow `$KIT/references/style.md` in every message and every file.
   passes.
 - Accept only results that `$SDLC reconcile` marked COMPLETE.
 - Never track or commit `.sdlc/`.
+- Never write to `/tmp` or any system temp directory, and tell every child
+  the same. Scratch work goes in a directory from `$SDLC tmp <name>`, under
+  `.sdlc/tmp/`. Run `$SDLC tmp --clean` after every committed task and
+  before reporting `done`.
 - Do not over-engineer. If a step needs machinery that will never be used,
   stop and ask the user.

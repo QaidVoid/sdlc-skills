@@ -62,7 +62,7 @@ Write the run's `FINAL.md` in the run directory and copy it to
 5. Coverage: which roles read which paths.
 
 Write no praise. Run `$SDLC lint-prose .sdlc/REVIEW.md` and fix every
-problem. Update `.sdlc/HANDOFF.md`.
+problem. Update `.sdlc/HANDOFF.md` and run `$SDLC tmp --clean`.
 
 Then stop when `mode` is `review` or the user invoked this skill directly.
 Summarize the review for the user: the verdict, the confirmed findings by

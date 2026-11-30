@@ -48,7 +48,8 @@ changes nothing.
 
 Everything lives in `<project>/.sdlc/`. Its own `.gitignore` holds `*`, so
 jj and git never track it and no project file changes to ignore it. The
-layout is in `sdlc/references/layout.md`.
+layout is in `sdlc/references/layout.md`. Scratch files also stay there,
+in `.sdlc/tmp/`: agents and commands never write to `/tmp`.
 
 ## Phases
 
