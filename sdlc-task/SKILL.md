@@ -37,7 +37,8 @@ Follow `$KIT/references/loop.md` for every round.
 Skip this step when `test_first` is false.
 
 1. Run `$SDLC set <task> status=tests`.
-2. Spawn a fresh `test-author` in model group `test_author`. Its packet has
+2. Spawn a fresh `test-author` on the `test_author` model printed by
+   `new-run` or `new-round`. Its packet has
    the task, its story, the `Interface`, `Tests in scope`, the test rules in
    `roles.md`, and the output path `<round>/test-author.md`. It never sees an
    implementation.
@@ -51,7 +52,8 @@ Skip this step when `test_first` is false.
 ## 3. Build
 
 1. Run `$SDLC set <task> status=implementing`.
-2. Spawn a fresh `builder` in model group `builder`. Its packet has the
+2. Spawn a fresh `builder` on the `builder` model printed for this round.
+   Its packet has the
    task, its story, the orientation excerpt, the test files and filter, the
    code rules and dependency policy in `gates.md`, its output path
    `<round>/builder.md`, and from round 2 the previous `RECONCILED.md`. It
@@ -77,15 +79,15 @@ Skip this step when `test_first` is false.
 
 ## 5. Critique, verify, reconcile
 
-1. Spawn every critic in `roles.txt` at once. Use model group `adversary`
-   for `adversary` and `critic` for the rest. Each packet has the snapshot,
+1. Spawn every instance in `roles.txt` at once, each with the model
+   `snapshot` assigned. Each packet has the snapshot,
    `diff.patch`, `subject.txt`, the receipts, the builder report, the task
    and story, and from round 2 the previous `RECONCILED.md`. The `tests`
    critic also gets the mutation log. The `standards` critic also gets the
    logs of advisory keys.
-2. Spawn verifiers in model group `verifier`, then run
+2. Spawn verifiers on their assigned verifier models, then run
    `$SDLC reconcile <round>` and follow `loop.md`.
-3. On ARBITRATE, spawn the `arbiter` in model group `arbiter`.
+3. On ARBITRATE, spawn the `arbiter` on the model `snapshot` printed.
 4. On REWORK, run `$SDLC new-round <run>`. If an UPHELD ruling says a frozen
    test is wrong, spawn a fresh test author first to fix that test, then
    freeze again in the new round. Go back to step 3.2 with a fresh builder.

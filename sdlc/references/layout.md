@@ -33,12 +33,13 @@ snapshot never sees the rest.
           builder.md
           baseline.sha256   snapshot: sha, line count, path
           subject.txt       files under review
-          roles.txt         roles to spawn
+          roles.txt         role instances to spawn
+          assign.json       model and verifier model per instance
           diff.patch
           changes.txt       changed paths at snapshot, deletions included
           checks/           gate logs and receipts
-          correctness.md
-          verify/correctness.check.md
+          correctness@model-a.md        one per instance; plain role name without an ensemble
+          verify/correctness@model-a.check.md
           arbiter.md
           RECONCILED.md
         round-02/
@@ -64,7 +65,7 @@ Zero-padded and monotonic. Never reuse one.
 | Acceptance | `AC-<NN>` per story, `AC-G<NN>` global | `AC-01` |
 | Run | `<kind><NNNN>-<slug>` | `T0003-e01-t02` |
 | Round | `round-<NN>` | `round-01` |
-| Finding | `F<NNN>` per report, `<role>#F<NNN>` per round | `correctness#F001` |
+| Finding | `F<NNN>` per report, `<instance>#F<NNN>` per round | `correctness@model-a#F001` |
 | Change record | `C<NNNN>` | `C0001` |
 | Decision | `D<NNN>` | `D004` |
 
@@ -74,10 +75,10 @@ Slugs are lowercase words joined by hyphens, at most five words.
 
 | Path | Writer |
 | --- | --- |
-| `runs/*/round-*/<role>.md` | that role |
-| `runs/*/round-*/verify/<role>.check.md` | that role's verifier |
+| `runs/*/round-*/<instance>.md` | that role instance |
+| `runs/*/round-*/verify/<instance>.check.md` | that instance's verifier |
 | `runs/*/round-*/arbiter.md` | the arbiter |
-| `run.json`, `baseline.sha256`, `subject.txt`, `roles.txt`, `diff.patch`, `changes.txt`, receipts, `RECONCILED.md`, `VERIFY.md`, `*.VERIFICATION.md` | `sdlc` only |
+| `run.json`, `baseline.sha256`, `subject.txt`, `roles.txt`, `assign.json`, `diff.patch`, `changes.txt`, receipts, `RECONCILED.md`, `VERIFY.md`, `*.VERIFICATION.md` | `sdlc` only |
 | `FOLLOWUPS.md` | `sdlc reconcile` appends; the orchestrator marks triage |
 | spec files during drafting | the drafting agent that owns that file |
 | spec files after drafting | the orchestrator |

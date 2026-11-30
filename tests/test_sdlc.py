@@ -137,7 +137,8 @@ class Project:
                    "## Acceptance criteria\n\n- AC-01: feature_x returns 1.\n")
         self.write(".sdlc/specs/E01-core/TASK-01-feature.md", task)
 
-    def report(self, round_dir: Path, role: str, kind: str, status: str, **fields) -> Path:
+    def report(self, round_dir: Path, role: str, kind: str, status: str,
+               name: str | None = None, **fields) -> Path:
         data = {"schema": "sdlc-report/2", "run": round_dir.parent.name,
                 "round": int(round_dir.name.split("-")[1]), "kind": kind, "role": role,
                 "status": status, "config_sha": self.config_sha(), "notes": "done"}
@@ -146,9 +147,9 @@ class Project:
             data["baseline"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
         data.update(fields)
         if kind == "verifier":
-            path = round_dir / "verify" / f"{role[2:]}.check.md"
+            path = round_dir / "verify" / f"{name or role[2:]}.check.md"
         else:
-            path = round_dir / f"{role}.md"
+            path = round_dir / f"{name or role}.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("---\n" + yaml.safe_dump(data, sort_keys=False) + "---\n\n# Notes\n")
         return path
@@ -592,6 +593,67 @@ class Regressions(unittest.TestCase):
                         coverage={"paths": ["."], "dimensions": ["d"]})
         p.sdlc("check-report", str(path))
         p.sdlc("check-report", str(rnd / "tests.md"))
+
+
+class Ensemble(unittest.TestCase):
+    def setUp(self) -> None:
+        self.p = Project("jj")
+        config = self.p.root / ".sdlc/config.toml"
+        text = config.read_text()
+        for group, value in (("builder", '["b-one", "b-two"]'), ("critic", '["alpha", "beta"]'),
+                             ("verifier", '["beta", "gamma"]')):
+            text = text.replace(f'{group} = ""', f"{group} = {value}", 1)
+        config.write_text(text)
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_every_critic_runs_per_model_and_verifiers_cross_models(self) -> None:
+        p = self.p
+        rnd = p.start_task()
+        p.write("src/lib.py", "def base():\n    return 0\n\n\ndef feature_x(items=(1,)):\n"
+                "    return items[len(items)]\n")
+        bad = p.report(rnd, "builder", "builder", "COMPLETE", changed=["src/lib.py"])
+        p.sdlc("snapshot", str(rnd))
+        self.assertIn("model must be b-one", p.sdlc("check-report", str(bad), code=1))
+        p.report(rnd, "builder", "builder", "COMPLETE", changed=["src/lib.py"], model="b-one")
+        roles = (rnd / "roles.txt").read_text().split()
+        self.assertEqual(roles, ["correctness@alpha", "correctness@beta", "tests@alpha",
+                                 "tests@beta", "standards@alpha", "standards@beta"])
+        assign = json.loads((rnd / "assign.json").read_text())
+        self.assertEqual(assign["correctness@alpha"]["verifier"], "beta")
+        self.assertEqual(assign["correctness@beta"]["verifier"], "gamma")
+        for key in ("build", "test", "verify"):
+            p.sdlc("run", str(rnd / "checks"), key)
+        finding = [{"id": "F001", "severity": "major", "claim": "index out of range",
+                    "ref": "src/lib.py:6", "quote": "return items[len(items)]",
+                    "impact": "always raises", "fix": "return 1"}]
+        cover = {"paths": ["."], "dimensions": ["d"]}
+        wrong = p.report(rnd, "correctness", "critic", "FINDINGS", findings=finding,
+                         coverage=cover, model="alpha")
+        self.assertIn("write to correctness@alpha", p.sdlc("check-report", str(wrong), code=1))
+        wrong.unlink()
+        for model in ("alpha", "beta"):
+            p.report(rnd, "correctness", "critic", "FINDINGS", name=f"correctness@{model}",
+                     findings=finding, coverage=cover, model=model)
+            for role in ("tests", "standards"):
+                p.report(rnd, role, "critic", "CLEAN", name=f"{role}@{model}", findings=[],
+                         coverage=cover, model=model)
+        verdict = [{"id": "F001", "verdict": "CONFIRMED", "reason": "past the end"}]
+        same = p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                        name="correctness@alpha", verdicts=verdict, model="alpha")
+        self.assertIn("model must be beta", p.sdlc("check-report", str(same), code=1))
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE", name="correctness@alpha",
+                 verdicts=verdict, model="beta")
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE", name="correctness@beta",
+                 verdicts=verdict, model="gamma")
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "REWORK")
+        self.assertEqual(p.field(out, "open"), "correctness@alpha#F001, correctness@beta#F001")
+        data = yaml.safe_load((rnd / "RECONCILED.md").read_text().split("---\n")[1])
+        self.assertEqual(data["open"][0]["also"], ["correctness@beta#F001"])
+        out = p.sdlc("new-round", str(rnd.parent))
+        self.assertEqual(p.field(out, "builder"), "b-two")
 
 
 class GitFlow(unittest.TestCase):

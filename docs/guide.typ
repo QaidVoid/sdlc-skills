@@ -361,24 +361,54 @@ changes.
 
 == Models
 
+Each group in `[models]` takes one model id or a list. Empty means the
+harness default.
+
 ```toml
 [models]
-builder = ""
-test_author = ""
-critic = ""
-adversary = ""
-verifier = ""
-arbiter = ""
+critic = ["model-a", "model-b", "model-c"]
+adversary = ["model-a", "model-b", "model-c"]
+verifier = ["model-c", "model-a"]
+arbiter = "model-a"
+builder = ["model-b", "model-a"]
+test_author = "model-c"
 ```
 
-Each value is a model id your harness understands. Empty means the harness
-default. The most valuable setting is a different model for `verifier` and
-`arbiter` than for `builder` and `critic`, because models that share a
-blind spot confirm each other's mistakes. `sdlc status` warns while critic
-and verifier are the same.
+#table(
+  columns: (auto, auto, 1fr),
+  [Group], [A list means], [Effect],
+  [`critic`, `adversary`], [ensemble], [Every role runs once per model. Three models give three independent `correctness` reports, and so on for every critic, scout, and researcher.],
+  [`verifier`], [pool], [Each report is verified by the first listed model that differs from the model that wrote it.],
+  [`builder`, `test_author`, `arbiter`], [rotation], [Round 1 uses the first model, round 2 the second, and so on. A rework round that is stuck gets a fresh model.],
+)
+
+With the example above, a low-risk task round runs nine critic reports:
+three roles times three models. The `model-a` and `model-b` reports are
+verified by `model-c`, and the `model-c` reports by `model-a`. You never
+assign models by hand. `sdlc snapshot` prints every instance with its model
+and verifier model:
+
+```
+roles: correctness@model-a correctness@model-b correctness@model-c ...
+  correctness@model-a  model=model-a  verifier=model-c
+  correctness@model-b  model=model-b  verifier=model-c
+  correctness@model-c  model=model-c  verifier=model-a
+arbiter: model-a
+```
+
+Each report is written to `<instance>.md` and carries its `model`, and the
+validator checks both. When several models flag the same line, the Open
+table in `RECONCILED.md` lists the matching keys in its `also` column, so
+the builder fixes the defect once. A defect several models found on their
+own is a strong signal.
+
+#warn[An ensemble multiplies critic and verifier cost by the number of
+models, in every review phase: orientation, deep review, spec review, tasks,
+and epic close. A single id in each list returns to one agent per role.]
 
 #note[This only takes effect if your harness can choose a model per spawned
-agent. If it cannot, every role runs on the session model.]
+agent. If it cannot, every role runs on the session model. `sdlc status`
+warns when a critic model has no different verifier model.]
 
 == Other sections
 
@@ -402,7 +432,7 @@ does not.
   columns: (auto, 1fr),
   [Goal], [Change],
   [Faster and cheaper], [`rounds_max = 2`. Put `medium` tasks on the `low` critic list. Narrow `researchers` in audit mode. Leave `mutate` empty.],
-  [Maximum rigor], [Distinct verifier and arbiter models. `block_on` adds `"minor"`. `flaky_runs = 5`. Set `mutate`. Add `"security"` to `close_critics`.],
+  [Maximum rigor], [A critic ensemble of two or three models, with verifiers on a model outside it. `block_on` adds `"minor"`. `flaky_runs = 5`. Set `mutate`. Add `"security"` to `close_critics`.],
   [Security-sensitive code], [Add `"security"` to the `low` and `medium` tiers, and to `close_critics`.],
   [Legacy code with lint debt], [Nothing. Gates mark pre-existing failures advisory. See @lint-debt.],
 )
@@ -695,7 +725,9 @@ action.
   [`frozen test changed without an upheld dispute`], [The builder edited a frozen test. It must restore the test and use `test_disputes` instead.],
   [`test_first task has no failing red run recorded`], [The red check never ran or never failed. Run it before building.],
   [`subject mentions a spec, task, finding, or run id`], [Rewrite the commit subject as the underlying fact.],
-  [`critic and verifier use the same model`], [A warning. Set different models in `[models]` if your harness supports it.],
+  [`a critic model has no different verifier model`], [A warning. Add a verifier model that differs from every critic model.],
+  [`model must be ...`], [The report was written by, or labeled with, the wrong model. Use the model `snapshot` assigned.],
+  [`... is not a role instance in roles.txt`], [With an ensemble, reports go to `<role>@<model>.md`. Use the file name the message suggests.],
   [`jj snapshot.auto-track is ...`], [Track new files with `jj file track` before each snapshot.],
 )
 
@@ -735,7 +767,8 @@ The shared contracts live in the `sdlc` skill directory:
 / Advisory key: A gate key that already failed on the baseline. It no longer blocks, but critics check that changed files add no new diagnostics.
 / Arbiter: The role that gives one final ruling on an uncertain, repeated, or disputed finding.
 / Baseline: The revision a task starts from, and the gate results recorded on it.
-/ Finding key: `role#F001`, unique within a round.
+/ Finding key: `<instance>#F001`, unique within a round.
+/ Instance: One role on one model, such as `correctness@model-a`. Without an ensemble, the instance is the role.
 / Fix loop: A run that changes its subject until no blocking finding remains.
 / Gate key: Any `[commands]` key except `test_focused`, `mutate`, and `e2e`.
 / Park: Moving a blocked task's work out of the working copy so other tasks can run.

@@ -28,8 +28,8 @@ Follow `$KIT/references/loop.md` for the round.
 
 ## 2. Scout in parallel
 
-Spawn one scout per role in `roles.txt` at once, in model group `critic`.
-Each writes `<round>/<role>.md` with kind `scout`. Every structural claim is
+Spawn one scout per instance in `roles.txt` at once, with its assigned
+model. Each writes `<round>/<instance>.md` with kind `scout`. Every structural claim is
 a finding with severity `info`, a `ref`, and a verbatim `quote`.
 
 - `cartographer`: entry points, modules, boundaries, directory purpose.
@@ -42,7 +42,7 @@ a finding with severity `info`, a `ref`, and a verbatim `quote`.
 
 ## 3. Verify and reconcile
 
-Spawn one verifier per scout report in model group `verifier`. Then run
+Spawn one verifier per scout report on its assigned verifier model. Then run
 `$SDLC reconcile <round>` and follow the verdict table in `loop.md`. A
 research loop never reworks. It ends COMPLETE once every claim is confirmed,
 refuted, or ruled on by the arbiter.

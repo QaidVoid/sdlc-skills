@@ -181,6 +181,41 @@ def manifest_globs(cfg: dict) -> list[str]:
     return list(section(cfg, "review").get("manifest_globs", []))
 
 
+def model_list(cfg: dict, group: str) -> list[str]:
+    """Return a model group's ids. A string is one model; empty means the harness default."""
+    value = section(cfg, "models").get(group, "")
+    items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    models = [str(m).strip() for m in items if str(m).strip()]
+    return models or [""]
+
+
+def model_slug(model: str) -> str:
+    return re.sub(r"[^a-z0-9.]+", "-", model.lower()).strip("-")
+
+
+def rotated_model(cfg: dict, group: str, round_no: int) -> str:
+    """Pick a single-agent group's model for a round, rotating through its list."""
+    models = model_list(cfg, group)
+    return models[(round_no - 1) % len(models)]
+
+
+def role_instances(cfg: dict, roles: list[str]) -> dict[str, dict]:
+    """Expand roles into one instance per ensemble model, each with a verifier on another model."""
+    verifiers = model_list(cfg, "verifier")
+    out: dict[str, dict] = {}
+    for role in roles:
+        group = "adversary" if role == "adversary" else "critic"
+        models = model_list(cfg, group)
+        slugs = [model_slug(m) for m in models]
+        if len(models) > 1 and (len(set(slugs)) != len(slugs) or not all(slugs)):
+            raise Fail(f"[models] {group} ids must stay distinct after slugging: {slugs}")
+        for model, slug in zip(models, slugs):
+            name = f"{role}@{slug}" if len(models) > 1 else role
+            verifier = next((v for v in verifiers if v != model), verifiers[0])
+            out[name] = {"role": role, "model": model, "verifier": verifier}
+    return out
+
+
 def matches_any(path: str, patterns: list[str]) -> bool:
     name = path.rsplit("/", 1)[-1]
     return any(fnmatch.fnmatchcase(path, p) or fnmatch.fnmatchcase(name, p)
@@ -667,9 +702,10 @@ def cmd_status(args: argparse.Namespace) -> int:
         if track and track != "all()":
             warnings.append(f"jj snapshot.auto-track is {track}; run `jj file track` on new "
                             "files before every snapshot")
-    models = section(cfg, "models")
-    if models.get("critic", "") == models.get("verifier", ""):
-        warnings.append("critic and verifier use the same model; their misses will correlate")
+    verifiers = model_list(cfg, "verifier")
+    authors = set(model_list(cfg, "critic")) | set(model_list(cfg, "adversary"))
+    if any(all(v == a for v in verifiers) for a in authors):
+        warnings.append("a critic model has no different verifier model; their misses will correlate")
     if vcs == "none":
         warnings.append("no VCS: task, commit, and close phases cannot run")
     for line in problems:
@@ -775,7 +811,14 @@ def cmd_new_run(args: argparse.Namespace) -> int:
     (run_dir / "round-01").mkdir(parents=True)
     (run_dir / "run.json").write_text(json.dumps(run, indent=2) + "\n", encoding="utf-8")
     print(f"run: {relpath(root, run_dir)}\nround: {relpath(root, run_dir / 'round-01')}")
+    print_round_models(load_config(root), kind, 1)
     return 0
+
+
+def print_round_models(cfg: dict, kind: str, round_no: int) -> None:
+    groups = ("builder", "test_author", "arbiter") if kind == "T" else ("arbiter",)
+    for group in groups:
+        print(f"{group}: {rotated_model(cfg, group, round_no) or '-'}")
 
 
 def cmd_new_round(args: argparse.Namespace) -> int:
@@ -797,6 +840,7 @@ def cmd_new_round(args: argparse.Namespace) -> int:
     nxt = run_dir / f"round-{round_number(last) + 1:02d}"
     nxt.mkdir()
     print(f"round: {relpath(root, nxt)}")
+    print_round_models(load_config(root), load_run(run_dir)["kind"], round_number(nxt))
     return 0
 
 
@@ -849,10 +893,12 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     else:
         subject = list(run.get("subject") or [])
     roles = round_roles(root, cfg, run, changes)
+    assign = role_instances(cfg, roles)
     files = visible_files(root, vcs) + subject
     sha = write_manifest(root, baseline, files)
     (round_dir / "subject.txt").write_text("".join(f"{s}\n" for s in subject), encoding="utf-8")
-    (round_dir / "roles.txt").write_text("".join(f"{r}\n" for r in roles), encoding="utf-8")
+    (round_dir / "roles.txt").write_text("".join(f"{r}\n" for r in assign), encoding="utf-8")
+    (round_dir / "assign.json").write_text(json.dumps(assign, indent=2) + "\n", encoding="utf-8")
     if kind in ("T", "X"):
         patch = diff_patch(root, vcs, run.get("since") if kind == "X" else None)
         (round_dir / "diff.patch").write_text(patch, encoding="utf-8")
@@ -863,7 +909,10 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
         if track and track != "all()":
             print(f"warning: auto-track is {track}; untracked new files are not in this snapshot")
     print(f"baseline: {sha}\nconfig_sha: {config_sha(cfg)}\nsubject: {len(subject)} files")
-    print(f"roles: {' '.join(roles)}")
+    print(f"roles: {' '.join(assign)}")
+    for name, info in assign.items():
+        print(f"  {name}  model={info['model'] or '-'}  verifier={info['verifier'] or '-'}")
+    print(f"arbiter: {rotated_model(cfg, 'arbiter', round_number(round_dir)) or '-'}")
     return 0
 
 
@@ -1066,6 +1115,8 @@ class Round:
         self.subject = lines_of(subject.read_text(encoding="utf-8")) if subject.is_file() else []
         roles = round_dir / "roles.txt"
         self.roles = lines_of(roles.read_text(encoding="utf-8")) if roles.is_file() else []
+        assign = round_dir / "assign.json"
+        self.assign = json.loads(assign.read_text(encoding="utf-8")) if assign.is_file() else {}
         previous = self.run_dir / f"round-{self.number - 1:02d}" / "RECONCILED.md"
         self.previous = read_frontmatter(previous) if previous.is_file() else {}
         self._current: dict[str, tuple[str, list[str]] | None] = {}
@@ -1080,6 +1131,11 @@ class Round:
             else:
                 self._current[name] = None
         return self._current[name]
+
+    def instance(self, name: str) -> dict | None:
+        if self.assign:
+            return self.assign.get(name)
+        return {"role": name, "model": "", "verifier": ""} if name in known_roles() else None
 
     def prev_open(self, role: str | None = None) -> list[dict]:
         items = self.previous.get("open") or []
@@ -1189,7 +1245,7 @@ def covered(path: str, patterns: list[str]) -> bool:
                for p in patterns)
 
 
-def check_findings(errs: list[str], rnd: Round, data: dict, kind: str) -> None:
+def check_findings(errs: list[str], rnd: Round, data: dict, kind: str, name: str) -> None:
     findings = entries(errs, data, "findings", required=True)
     ids: set[str] = set()
     for index, finding in enumerate(findings):
@@ -1238,7 +1294,7 @@ def check_findings(errs: list[str], rnd: Round, data: dict, kind: str) -> None:
             check_receipt(errs, rnd, name, status)
     if kind != "critic":
         return
-    expected = {i["key"].split("#", 1)[1] for i in rnd.prev_open(data.get("role"))}
+    expected = {i["key"].split("#", 1)[1] for i in rnd.prev_open(name)}
     seen: dict[str, str] = {}
     for entry in entries(errs, data, "previous"):
         pid, pstatus = entry.get("id"), entry.get("status")
@@ -1256,9 +1312,8 @@ def check_findings(errs: list[str], rnd: Round, data: dict, kind: str) -> None:
             errs.append(f"previous {pid} is open, so it must be listed again in findings")
 
 
-def check_verifier(errs: list[str], rnd: Round, data: dict) -> None:
-    role = str(data.get("role", ""))
-    target = rnd.dir / f"{role[2:]}.md"
+def check_verifier(errs: list[str], rnd: Round, data: dict, name: str) -> None:
+    target = rnd.dir / f"{name}.md"
     if not target.is_file():
         errs.append(f"the report this verifier checks is missing: {rnd.label(target)}")
         return
@@ -1390,19 +1445,39 @@ def validate_report(rnd: Round, path: Path, needs: set[str] | None = None) -> tu
         return data, errs
     if not isinstance(data["status"], str) or data["status"] not in STATUS_BY_KIND[kind]:
         errs.append(f"status for {kind} must be one of {', '.join(sorted(STATUS_BY_KIND[kind]))}")
-    roles = known_roles()
+    model = None
     if kind == "verifier":
-        expected = rnd.dir / "verify" / f"{role[2:]}.check.md"
-        if not role.startswith("v-") or role[2:] not in roles:
-            errs.append("verifier role must be v-<role> for a role in roles.md")
+        name = path.name.removesuffix(".check.md")
+        expected = rnd.dir / "verify" / f"{name}.check.md"
+        info = rnd.instance(name)
+        if info is None:
+            errs.append(f"{name} is not a role instance in roles.txt")
+        else:
+            model = info["verifier"]
+            if role != f"v-{info['role']}":
+                errs.append(f"verifier role must be v-{info['role']}")
+    elif kind in FIXED_ROLES:
+        name = FIXED_ROLES[kind]
+        expected = rnd.dir / f"{name}.md"
+        if role != name:
+            errs.append(f"role for kind {kind} must be {name}")
+        model = rotated_model(rnd.cfg, name.replace("-", "_"), rnd.number)
     else:
-        expected = rnd.dir / f"{role}.md"
-        if kind in FIXED_ROLES and role != FIXED_ROLES[kind]:
-            errs.append(f"role for kind {kind} must be {FIXED_ROLES[kind]}")
-        elif role not in roles:
-            errs.append(f"role {role} is not in roles.md")
+        name = path.stem
+        expected = rnd.dir / f"{name}.md"
+        info = rnd.instance(name)
+        if info is None:
+            listed = [n for n, i in rnd.assign.items() if i["role"] == role]
+            hint = f"; write to {', '.join(listed)}" if listed else ""
+            errs.append(f"{name} is not a role instance in roles.txt{hint}")
+        else:
+            model = info["model"]
+            if role != info["role"]:
+                errs.append(f"role must be {info['role']}")
     if path.resolve() != expected.resolve():
         errs.append(f"report must be written to {rnd.label(expected)}")
+    if model and data.get("model") != model:
+        errs.append(f"model must be {model}")
     if data["config_sha"] != rnd.config_sha:
         errs.append(f"config_sha must be {rnd.config_sha}")
     if kind in CITED_KINDS:
@@ -1416,9 +1491,9 @@ def validate_report(rnd: Round, path: Path, needs: set[str] | None = None) -> tu
         return data, errs
     try:
         if kind in ("scout", "researcher", "critic"):
-            check_findings(errs, rnd, data, kind)
+            check_findings(errs, rnd, data, kind, name)
         elif kind == "verifier":
-            check_verifier(errs, rnd, data)
+            check_verifier(errs, rnd, data, name)
         elif kind == "arbiter":
             check_arbiter(errs, rnd, data,
                           needs if needs is not None else analyze(rnd, False)["need_keys"])
@@ -1525,6 +1600,11 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
     dismissed = set(rnd.previous.get("dismissed") or [])
     disputed = {r["key"] for r in (builder or {}).get("responses") or [] if r.get("action") == "disputed"}
     needs: list[dict] = []
+    spots: dict[str, list[str]] = {}
+    for item in items.values():
+        spots.setdefault(item["ref"], []).append(item["key"])
+    for item in items.values():
+        item["also"] = [k for k in spots[item["ref"]] if k != item["key"]]
     reported = set(reports)
     for key, prev in prev_items.items():
         role = key.split("#", 1)[0]
@@ -1602,7 +1682,9 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
         verdict = "COMPLETE"
 
     def public(item: dict) -> dict:
-        return {k: item[k] for k in ("key", "severity", "ref", "claim", "fix", "upheld")}
+        public_item = {k: item[k] for k in ("key", "severity", "ref", "claim", "fix", "upheld")}
+        public_item["also"] = item.get("also") or []
+        return public_item
 
     return {
         "schema": "sdlc-reconciled/1", "run": rnd.run["id"], "round": rnd.number,
@@ -1629,11 +1711,14 @@ def render_reconciled(result: dict) -> str:
         out.extend([f"## {title}", "", "| " + " | ".join(cols) + " |",
                     "|" + " --- |" * len(cols)])
         for row in rows:
-            cells = [str(row.get(c, "")).replace("|", "\\|").replace("\n", " ") for c in cols]
+            cells = [", ".join(v) if isinstance(v := row.get(c, ""), list) else str(v)
+                     for c in cols]
+            cells = [c.replace("|", "\\|").replace("\n", " ") for c in cells]
             out.append("| " + " | ".join(cells) + " |")
         out.append("")
 
-    table("Open: must be fixed next round", result["open"], ["key", "severity", "ref", "claim", "fix"])
+    table("Open: must be fixed next round", result["open"],
+          ["key", "severity", "ref", "claim", "fix", "also"])
     table("Results", result["results"], ["key", "severity", "state", "ref", "claim"])
     table("Needs arbitration", result["pending_arbiter"], ["key", "reason"])
     table("Needs the user", result["needs_user"] + result["blocked"], ["key", "reason"])

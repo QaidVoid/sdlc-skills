@@ -32,8 +32,8 @@ Follow `$KIT/references/loop.md` for the round.
 
 ## 2. Research in parallel
 
-Spawn one researcher per role in `roles.txt` at once, in model group
-`critic`. Each writes `<round>/<role>.md` with kind `researcher` and reads
+Spawn one researcher per instance in `roles.txt` at once, with its assigned
+model. Each writes `<round>/<instance>.md` with kind `researcher` and reads
 the actual code: small targets top to bottom, large targets by the
 orientation's module map with every important file read in full. A claim
 without `ref` and a verbatim `quote` is removed, not softened. Use the
@@ -41,8 +41,8 @@ severity table in `schema.md` exactly.
 
 ## 3. Verify and reconcile
 
-Spawn one verifier per report with a non-nit finding, in model group
-`verifier`. Run `$SDLC reconcile <round>` and follow `loop.md` until the
+Spawn one verifier per report with a non-nit finding, on its assigned
+verifier model. Run `$SDLC reconcile <round>` and follow `loop.md` until the
 verdict is COMPLETE.
 
 ## 4. Write the review

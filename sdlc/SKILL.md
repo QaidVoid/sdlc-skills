@@ -69,8 +69,9 @@ judgment calls it cannot.
 
 - Every child prompt carries the packet in `$KIT/references/roles.md`.
   Children start with zero context.
-- Pass the model for the role's group from `[models]` when the harness can
-  choose a model per agent.
+- Pass each agent the model the script assigned to it when the harness can
+  choose a model per agent. See the model groups in
+  `$KIT/references/roles.md`.
 - Run at most `[harness] max_concurrent` children at once. Batch the rest.
   Never nest deeper than `[harness] max_depth`.
 - A fresh agent for every builder, test author, critic, verifier, and

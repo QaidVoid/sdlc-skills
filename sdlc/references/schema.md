@@ -20,6 +20,7 @@ role: correctness
 baseline: <sha printed by sdlc snapshot>
 config_sha: <sha printed by sdlc config-sha>
 status: FINDINGS
+model: <assigned model, required when the round assigned one>
 notes: <short closing statement, required when status is BLOCKED>
 ---
 ```
@@ -32,6 +33,11 @@ notes: <short closing statement, required when status is BLOCKED>
   test authors, and the arbiter use their kind as the role.
 - `baseline` is required for every kind except `builder` and `test-author`,
   which write before the snapshot.
+- `model` must equal the model the script assigned: the instance's model
+  for scouts, researchers, and critics, the instance's verifier model for
+  verifiers, and the round's rotated model for builders, test authors, and
+  the arbiter. The report file is `<instance>.md`, as listed in
+  `roles.txt`.
 
 | Kind | Allowed status |
 | --- | --- |
@@ -136,7 +142,7 @@ rulings:
 ```
 
 - One ruling per key in `pending_arbiter` of the round's `RECONCILED.md`.
-  Keys are `<role>#<id>` or `test#<path>`.
+  Keys are `<instance>#<id>` or `test#<path>`.
 - Ruling is `UPHELD`, `DISMISSED`, or `NEEDS_USER`. UPHELD in a fix loop
   needs `fix`. A key that has been upheld is not arbitrated again.
 

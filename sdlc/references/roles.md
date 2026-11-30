@@ -2,16 +2,33 @@
 
 Use these names verbatim. `sdlc check-report` reads the backticked names in
 the first column of the tables below, so a role missing here is rejected.
-Report files are `<round>/<role>.md`. Verifier reports are
-`<round>/verify/<role>.check.md` with role `v-<role>`.
+
+Each round runs role *instances*. With one critic model, an instance is just
+the role, such as `correctness`. With a critic ensemble, every role runs once
+per model, such as `correctness@model-a` and `correctness@model-b`. Report
+files are `<round>/<instance>.md`. Verifier reports are
+`<round>/verify/<instance>.check.md` with role `v-<role>`. `roles.txt` lists
+the instances of a round.
 
 ## Model groups
 
-`[models]` in `.sdlc/config.toml` maps each group to a harness model id. Pass
-the group's model when you spawn the role, if the harness can choose a model
-per agent. Empty means the harness default. Give `verifier` and `arbiter` a
-different model from `builder` and `critic`, so their mistakes do not
-correlate. `sdlc status` warns when critic and verifier match.
+`[models]` in `.sdlc/config.toml` maps each group to one harness model id or
+a list. The script assigns the models, and you pass the assigned model when
+you spawn an agent, if the harness can choose a model per agent. Empty means
+the harness default.
+
+- `critic` and `adversary` lists are ensembles. Every role runs once per
+  model. `sdlc snapshot` prints each instance with its model.
+- `verifier` is a pool. Each instance's verifier is the first listed model
+  that differs from the model that wrote the report. `snapshot` prints it
+  next to the instance. `sdlc status` warns when a critic model has no
+  different verifier.
+- `builder`, `test_author`, and `arbiter` rotate through their list by round
+  number. `sdlc new-run` and `sdlc new-round` print the builder and test
+  author models, and `snapshot` prints the arbiter model.
+
+Every report carries a `model` key with its assigned model when one is set,
+and the validator checks it.
 
 | Group key | Roles |
 | --- | --- |
@@ -102,7 +119,7 @@ Every child starts with zero context. Its prompt contains:
 
 - the absolute project root and `$KIT`, with the rule that `$SDLC` means
   `python3 $KIT/bin/sdlc`,
-- its role, kind, and dimensions from this catalog,
+- its role, kind, and dimensions from this catalog, and its assigned model,
 - the run id, round number, and the exact report path it owns,
 - the baseline sha printed by `sdlc snapshot` and the config sha,
 - the inputs it reads: `subject.txt`, `diff.patch`, the receipts in

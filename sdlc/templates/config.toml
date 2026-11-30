@@ -47,8 +47,15 @@ medium = ["correctness", "tests", "standards", "integration", "adversary"]
 high = ["correctness", "security", "tests", "standards", "integration", "adversary"]
 
 [models]
-# Harness model ids per role group. Empty uses the harness default.
-# Keep verifier and arbiter on a different model from builder and critic.
+# Harness model ids. Each group takes one id or a list. Empty uses the
+# harness default.
+# critic, adversary: a list is an ensemble. Every role in the group runs
+#   once per model, so three models triple critic and verifier cost.
+# verifier: a pool. Each report is verified by the first listed model that
+#   differs from the model that wrote it.
+# builder, test_author, arbiter: a list rotates by round, so a rework round
+#   that is stuck gets a fresh model.
+# Example: critic = ["model-a", "model-b", "model-c"]
 builder = ""
 test_author = ""
 critic = ""

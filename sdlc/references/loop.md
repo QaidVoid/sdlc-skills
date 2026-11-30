@@ -28,15 +28,18 @@ A fix loop changes the subject until no confirmed finding with a severity in
 2. In a fix loop, make the change first. A builder writes code, or you edit
    spec files.
 3. `$SDLC snapshot <round>` writes `baseline.sha256`, `subject.txt`,
-   `roles.txt`, and for task and close runs `diff.patch`. It prints the
-   baseline sha and the roles to spawn. The subject is frozen from here.
+   `roles.txt`, `assign.json`, and for task and close runs `diff.patch`. It
+   prints the baseline sha, each role instance with its model and verifier
+   model, and the arbiter model. The subject is frozen from here.
    Any further edit belongs to the next round.
 4. In task and close runs, run the gates into `<round>/checks` with
    `$SDLC run`. If a gate fails, skip the critics and go to step 7.
-5. Spawn every role in `roles.txt` at once, respecting
-   `[harness] max_concurrent`. Each writes `<round>/<role>.md`.
+5. Spawn every instance in `roles.txt` at once with its assigned model,
+   respecting `[harness] max_concurrent`. Each writes
+   `<round>/<instance>.md`.
 6. Spawn one verifier per report that has a non-nit finding or claims a
-   previous finding fixed. Each writes `<round>/verify/<role>.check.md`.
+   previous finding fixed, on the verifier model assigned to that instance.
+   Each writes `<round>/verify/<instance>.check.md`.
 7. Run `$SDLC reconcile <round>` and act on the verdict.
 
 | Verdict | Action |
@@ -75,6 +78,8 @@ A fix loop changes the subject until no confirmed finding with a severity in
 Reconcile is the only judge of a round. Do not override its verdict. When
 you believe a finding is wrong, the remedy is the arbiter.
 
-When several roles report the same defect, each keeps its own key. The
-builder fixes it once and every critic marks its own key fixed in the next
-round.
+When several instances report the same defect, each keeps its own key. The
+`also` column of the Open table lists the other keys that cite the same
+line. The builder fixes it once, and every critic marks its own key fixed in
+the next round. A defect that several models found independently deserves
+extra care.

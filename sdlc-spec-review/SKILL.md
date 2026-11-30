@@ -26,8 +26,8 @@ Follow `$KIT/references/loop.md` for every round.
 
 ## 2. Critique in parallel
 
-Spawn one critic per role in `roles.txt` at once, in model group `critic`.
-Each writes `<round>/<role>.md` with kind `critic`.
+Spawn one critic per instance in `roles.txt` at once, with its assigned
+model. Each writes `<round>/<instance>.md` with kind `critic`.
 
 - `spec-logic`: contradictions, ambiguity, behavior that cannot happen.
 - `spec-coverage`: every source item and acceptance id has an owner.

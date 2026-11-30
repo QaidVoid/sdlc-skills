@@ -85,8 +85,10 @@ action.
   block. They go to follow-ups and are triaged when the epic closes.
 - **Arbiter.** Uncertain verdicts, repeated findings, and builder disputes
   get one final ruling. Only questions of intent reach the user.
-- **Model diversity.** `[models]` assigns models per role group. Keep the
-  verifier and arbiter on a different model from the builder and critics.
+- **Model ensembles.** List several models for `critic` and every critic
+  role runs once per model. Each report is verified by a different model
+  than the one that wrote it. Builder, test author, and arbiter lists
+  rotate by round.
 - **Risk tiers.** Low-risk tasks get three critics. High-risk tasks add
   security, integration, and an adversary.
 - **Epic close.** A whole-epic review catches breakage between tasks and
