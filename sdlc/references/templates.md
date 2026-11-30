@@ -1,0 +1,299 @@
+# File templates
+
+Fill every `<...>` field. `sdlc status` treats a leftover placeholder line in
+the brief or a task as unfinished. Never put a spec, story, task, or
+acceptance id into source code or commit messages.
+
+`VERIFY.md`, `RECONCILED.md`, `VERIFICATION.md`, receipts, and snapshots are
+written by `sdlc`. They have no template here.
+
+## .sdlc/BRIEF.md
+
+`sdlc init` copies `$KIT/templates/BRIEF.md`. Keep its sections: Need, Why
+now, Non-goals, Acceptance, Known constraints.
+
+## .sdlc/specs/INDEX.md
+
+```markdown
+---
+schema: sdlc-spec/2
+mode: build
+---
+
+# <Spec title>
+
+## Need
+
+<One paragraph from the brief, or from the review in audit mode.>
+
+## Non-goals
+
+- <Excluded work.>
+
+## Global acceptance criteria
+
+- AC-G01: <Observable criterion, checked when the last epic closes.>
+
+## Change records
+
+- specs/CHANGES/C0001-<slug>.md
+
+## Finding traceability
+
+| Finding | Source | Resolution |
+| --- | --- | --- |
+| sentinel#F001 | runs/R0001-review/round-01/sentinel.md | E01-S01 AC-02 |
+
+## Epics
+
+| Epic | Outcome | Stories |
+| --- | --- | --- |
+| E01 | <Outcome.> | E01-S01, E01-S02 |
+```
+
+## .sdlc/specs/CHANGES/C<NNNN>-<slug>.md
+
+```markdown
+# C0001 <What changed in the spec>
+
+Source: <brief, review run, close run, or builder discovery>
+
+## Accepted
+
+- <Item and where it lands.>
+
+## Rejected or deferred
+
+- <Item and why.>
+```
+
+## .sdlc/specs/E<NN>-<slug>/EPIC.md
+
+```markdown
+---
+schema: sdlc-epic/2
+id: E01
+status: draft
+base_rev: ""
+---
+
+# E01 <Epic title>
+
+## Outcome
+
+<What becomes true after this epic.>
+
+## Boundaries
+
+- In scope: <Capability.>
+- Out of scope: <Capability.>
+
+## Stories
+
+| Story | Behavior | Acceptance |
+| --- | --- | --- |
+| E01-S01 | <Behavior.> | AC-01, AC-02 |
+```
+
+## .sdlc/specs/E<NN>-<slug>/STORY-<NN>-<slug>.md
+
+```markdown
+---
+schema: sdlc-story/2
+id: E01-S01
+epic: E01
+source_findings: []
+---
+
+# E01-S01 <Story title>
+
+## Behavior
+
+<One user-observable behavior.>
+
+## Acceptance criteria
+
+- AC-01: <Observable and testable statement.>
+
+## Affected modules
+
+- <Path from ORIENTATION.md.>
+
+## Test intent
+
+- <What must be proven, including edge cases and failure modes.>
+
+## Tasks
+
+- E01-T01
+```
+
+## .sdlc/specs/E<NN>-<slug>/TASK-<NN>-<slug>.md
+
+```markdown
+---
+schema: sdlc-task/2
+id: E01-T01
+epic: E01
+story: E01-S01
+status: queued
+risk: medium
+test_first: true
+depends_on: []
+commit: ""
+---
+
+# E01-T01 <Task title>
+
+## Goal
+
+<One sentence.>
+
+## Covers
+
+- AC-01
+
+## Interface
+
+<Signatures, CLI flags, endpoints, or file formats the tests may rely on.
+Write "none" when test_first is false.>
+
+## Files in scope
+
+- <path, glob, or directory/>
+
+## Tests in scope
+
+- <test path or glob. The test author writes only here.>
+
+## Steps
+
+1. <Verb-first step.>
+
+## Commit subject
+
+<type>(<scope>): <imperative fact, at most 68 characters>
+```
+
+Risk picks the critic tier in `[review.task_critics]`.
+
+- `low`: local change, no new behavior at a trust boundary, easy to revert.
+- `medium`: new behavior or a changed contract.
+- `high`: security, data integrity, concurrency, migrations, money, or a
+  public API.
+
+Set `test_first: false` only for tasks with no behavior change: docs,
+pure refactors already covered by tests, build or CI config.
+
+## .sdlc/ORIENTATION.md
+
+```markdown
+---
+schema: sdlc-orientation/2
+run: O0001-orientation
+revision: <revision from the run's snapshot>
+---
+
+# Orientation
+
+## What the project is
+## Journeys
+## Modules
+## Glossary
+## Commands
+## Risk surfaces
+## Open questions
+```
+
+Every structural claim cites `path:line` from a confirmed finding. Journeys
+are step chains with a citation at each hop. Commands are copied exactly
+from confirmed `toolsmith` findings.
+
+## .sdlc/REVIEW.md
+
+```markdown
+---
+schema: sdlc-review/2
+run: R0001-<slug>
+---
+
+# Review
+
+## Scope
+## Confirmed findings
+## Refuted findings
+## Open questions
+## Coverage
+```
+
+Confirmed findings are grouped by severity with key, `path:line`, impact,
+and fix. Write no praise.
+
+## .sdlc/HANDOFF.md
+
+```markdown
+---
+schema: sdlc-handoff/2
+project_root: <absolute path>
+kit: <absolute $KIT path>
+---
+
+# Handoff
+
+## Last action
+
+<What finished, with report paths.>
+
+## Next action
+
+<What `sdlc status` says next, plus anything it cannot know.>
+
+## Notes
+
+- <Context the next session needs. Keep it short.>
+```
+
+## .sdlc/DECISIONS.md entry
+
+```markdown
+## D001 <Short title>
+
+- when: <date read from the machine>
+- phase: <phase and target>
+- decision: <What was chosen.>
+- why: <Reason and the alternative rejected.>
+- undo: <How to reverse it.>
+```
+
+## .sdlc/BLOCKED.md entry
+
+Use `## project` only when nothing at all can proceed. Otherwise name the
+parked task or epic.
+
+```markdown
+## E01-T03
+
+- since: <date read from the machine>
+- reason: <What stopped it, with the RECONCILED.md path.>
+- needs: <The decision or input only the user can give.>
+- restore: <The restore command printed by sdlc park, for a task.>
+```
+
+## .sdlc/pr/PR-<scope>.md
+
+```markdown
+---
+schema: sdlc-pr/2
+status: draft
+tasks: [E01-T01]
+epics: []
+url: ""
+---
+
+# <Title from the commit subjects>
+
+## What and why
+## Commits
+## Test plan
+## Remaining risk
+```

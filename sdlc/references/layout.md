@@ -1,0 +1,116 @@
+# Artifact layout and state
+
+All state lives in `<root>/.sdlc/`. Its `.gitignore` holds `*`, so neither
+jj nor git ever tracks it and no project file is edited to ignore it.
+`sdlc init` writes that `.gitignore` before anything else, so jj's automatic
+snapshot never sees the rest.
+
+## Layout
+
+```
+<project>/
+  .sdlc/
+    .gitignore              *
+    config.toml             project configuration
+    BRIEF.md                the current request
+    HANDOFF.md              notes for the next session
+    ORIENTATION.md          repository map
+    REVIEW.md               latest deep review, audit mode
+    VERIFY.md               baseline gate results, written by sdlc gates
+    DECISIONS.md            choices made without asking, for async review
+    FOLLOWUPS.md            non-blocking findings, appended by reconcile
+    BLOCKED.md              parked work and what it needs
+    gates/                  baseline logs and receipts
+    pr/PR-<scope>.md        local PR drafts
+    runs/
+      T0003-e01-t02/
+        run.json
+        round-01/
+          test-author.md
+          red/              failing test run before implementation
+          tests.sha256      frozen test files
+          deps/             dependency receipts
+          builder.md
+          baseline.sha256   snapshot: sha, line count, path
+          subject.txt       files under review
+          roles.txt         roles to spawn
+          diff.patch
+          changes.txt       changed paths at snapshot, deletions included
+          checks/           gate logs and receipts
+          correctness.md
+          verify/correctness.check.md
+          arbiter.md
+          RECONCILED.md
+        round-02/
+    specs/
+      INDEX.md
+      CHANGES/C0001-<slug>.md
+      E01-<slug>/
+        EPIC.md
+        STORY-01-<slug>.md
+        TASK-01-<slug>.md
+        TASK-01-<slug>.VERIFICATION.md
+```
+
+## IDs
+
+Zero-padded and monotonic. Never reuse one.
+
+| Kind | Pattern | Example |
+| --- | --- | --- |
+| Epic | `E<NN>` | `E01` |
+| Story | `E<NN>-S<NN>`, file `STORY-<NN>-<slug>.md` | `E01-S02` |
+| Task | `E<NN>-T<NN>`, file `TASK-<NN>-<slug>.md`, numbered per epic | `E01-T03` |
+| Acceptance | `AC-<NN>` per story, `AC-G<NN>` global | `AC-01` |
+| Run | `<kind><NNNN>-<slug>` | `T0003-e01-t02` |
+| Round | `round-<NN>` | `round-01` |
+| Finding | `F<NNN>` per report, `<role>#F<NNN>` per round | `correctness#F001` |
+| Change record | `C<NNNN>` | `C0001` |
+| Decision | `D<NNN>` | `D004` |
+
+Slugs are lowercase words joined by hyphens, at most five words.
+
+## Write ownership
+
+| Path | Writer |
+| --- | --- |
+| `runs/*/round-*/<role>.md` | that role |
+| `runs/*/round-*/verify/<role>.check.md` | that role's verifier |
+| `runs/*/round-*/arbiter.md` | the arbiter |
+| `run.json`, `baseline.sha256`, `subject.txt`, `roles.txt`, `diff.patch`, `changes.txt`, receipts, `RECONCILED.md`, `VERIFY.md`, `*.VERIFICATION.md` | `sdlc` only |
+| `FOLLOWUPS.md` | `sdlc reconcile` appends; the orchestrator marks triage |
+| spec files during drafting | the drafting agent that owns that file |
+| spec files after drafting | the orchestrator |
+| `BRIEF.md`, `HANDOFF.md`, `ORIENTATION.md`, `REVIEW.md`, `DECISIONS.md`, `BLOCKED.md`, `pr/` | the orchestrator |
+
+Frontmatter state changes go through `sdlc set` or `sdlc park`, never a
+hand edit.
+
+## Task states
+
+```
+queued -> tests -> implementing -> reviewing -> clean -> committed
+                                     any state -> blocked
+```
+
+`tests` is skipped when `test_first` is false. At most one task is active
+(`tests`, `implementing`, or `reviewing`). A `blocked` task is parked by
+`sdlc park`, which moves its work out of the working copy and records
+`parked` and `restore` in its frontmatter, with an entry in `BLOCKED.md`. It never stops other runnable tasks. The next task
+is the first `queued` task, in epic and task order, whose `depends_on` tasks
+are all committed.
+
+## Epic states
+
+```
+draft -> review -> clean -> closing -> done
+                     any state -> blocked
+```
+
+`sdlc-spec` writes `draft`. `sdlc-spec-review` moves an epic to `review`
+while it runs and to `clean` when it completes. `sdlc-close` moves it to
+`closing` after follow-up triage and to `done` when the close run
+completes. Every epic records `base_rev` when its first task starts.
+
+`sdlc status` derives the phase from these states and the files above. Never
+derive the phase yourself.

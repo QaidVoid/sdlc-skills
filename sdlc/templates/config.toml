@@ -1,0 +1,73 @@
+# SDLC configuration. Lives at .sdlc/config.toml and is never committed.
+# Only [commands] and [dependencies] feed config_sha, so tuning the rest
+# never invalidates reports.
+
+schema = "sdlc-config/2"
+# build: brief, orientation, spec, tasks. audit: adds a deep review first.
+mode = "build"
+
+[commands]
+# Exact shell commands run from the project root by `sdlc run`. A key holds
+# one command or a list. Every key except the tool keys below is a gate.
+# Leave empty to have the first run fill them in from orientation.
+build = []
+test = []
+verify = []
+# Tool keys. test_focused runs only the named tests; {filter} is replaced
+# with a shell-quoted filter. It powers the red-green and flaky checks.
+# Example for cargo: "cargo test --all-targets -- {filter}"
+test_focused = ""
+# Optional mutation testing over changed code, read by the tests critic.
+# {diff} is replaced with the round's diff.patch.
+# Example: "cargo mutants --in-diff {diff}"
+mutate = ""
+# Optional end-to-end command, a gate when an epic closes.
+e2e = ""
+
+[run]
+timeout_s = 1800
+# How many times new tests run after implementation. 1 disables the check.
+flaky_runs = 3
+
+[review]
+rounds_max = 3
+# Severities that block a fix loop. Others go to FOLLOWUPS.md.
+block_on = ["critical", "major"]
+scouts = ["cartographer", "pipewright", "toolsmith", "warden"]
+researchers = ["atlas", "bugcatcher", "sentinel", "racewatch", "errorkeeper", "apiguard", "testprobe", "supply"]
+spec_critics = ["spec-logic", "spec-coverage", "spec-testability", "spec-consistency"]
+close_critics = ["integration", "correctness", "adversary"]
+# Added to task and close critics when a changed path matches manifest_globs.
+conditional_critics = ["supply"]
+manifest_globs = ["Cargo.toml", "Cargo.lock", "package.json", "package-lock.json", "bun.lock", "bun.lockb", "pnpm-lock.yaml", "yarn.lock", "go.mod", "go.sum", "pyproject.toml", "uv.lock", "poetry.lock", "requirements*.txt", "Gemfile", "Gemfile.lock", "pom.xml", "build.gradle*"]
+
+[review.task_critics]
+low = ["correctness", "tests", "standards"]
+medium = ["correctness", "tests", "standards", "integration", "adversary"]
+high = ["correctness", "security", "tests", "standards", "integration", "adversary"]
+
+[models]
+# Harness model ids per role group. Empty uses the harness default.
+# Keep verifier and arbiter on a different model from builder and critic.
+builder = ""
+test_author = ""
+critic = ""
+adversary = ""
+verifier = ""
+arbiter = ""
+
+[harness]
+max_concurrent = 6
+max_depth = 2
+
+[pr]
+# none | per_task | per_epic. Cadence decides when drafts are written.
+cadence = "none"
+# Exact publishing command. It runs only on an explicit request in the session.
+publish = ""
+
+[dependencies]
+allow = []
+deny = []
+# Allowed package-manager command prefixes for `sdlc run --dep`.
+add_prefixes = ["cargo add", "bun add", "npm install", "pnpm add", "yarn add", "go get", "uv add", "poetry add", "bundle add"]

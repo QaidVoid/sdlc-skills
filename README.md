@@ -1,0 +1,105 @@
+# SDLC skill pack
+
+Skills that take an AI coding agent through one project, from orientation
+to commit, with as little supervision as possible. Tests are written before
+code by a separate agent. Every change is reviewed by parallel critics on a
+frozen snapshot. Every finding is checked by an independent verifier.
+Disputes go to an arbiter instead of the user. Bookkeeping that needs no
+judgment is done by one script, so agents cannot get hashes, ids, paths,
+or verdicts wrong.
+
+## Install
+
+Copy every skill directory into one skills directory:
+
+```
+cp -r sdlc sdlc-orient sdlc-review sdlc-spec sdlc-spec-review \
+      sdlc-gates sdlc-task sdlc-commit sdlc-close sdlc-pr \
+      ~/.config/kage/skills/
+python3 ~/.config/kage/skills/sdlc/bin/sdlc check-install ~/.config/kage/skills
+```
+
+All skills must be siblings. The `sdlc` directory holds the orchestrator
+skill, the shared references, the templates, and the `bin/sdlc` script.
+The script needs Python 3.11 or newer and PyYAML.
+
+## Quickstart
+
+Invoke the `sdlc` skill in the project with your request. It runs
+`sdlc init`, writes the brief, maps the repository, proposes the gate
+commands once for confirmation, and then keeps going until the work is done
+or only you can unblock it.
+
+You can also invoke a phase skill directly, for example `sdlc-review` for an
+audit of an existing project.
+
+## Project state
+
+Everything lives in `<project>/.sdlc/`. Its own `.gitignore` holds `*`, so
+jj and git never track it and no project file changes to ignore it. The
+layout is in `sdlc/references/layout.md`.
+
+## Phases
+
+`sdlc status` derives the phase from the state files and prints the next
+action.
+
+| Skill | Purpose | Output |
+| --- | --- | --- |
+| `sdlc` | Entry point. Initializes, resumes, sequences phases. | `.sdlc/HANDOFF.md` |
+| `sdlc-orient` | Cited repository map from verified scout claims. | `.sdlc/ORIENTATION.md` |
+| `sdlc-review` | Deep review in audit mode or on request. | `.sdlc/REVIEW.md` |
+| `sdlc-spec` | Epics, stories, and tasks with scope, interface, risk, and dependencies. | `.sdlc/specs/` |
+| `sdlc-spec-review` | Spec critics per epic until no blocking finding remains. | epic status `clean` |
+| `sdlc-gates` | Baseline run of every gate command. Pre-existing failures become advisory. | `.sdlc/VERIFY.md` |
+| `sdlc-task` | Failing tests first, then build, then risk-tiered critics until clean. | code, reports |
+| `sdlc-commit` | One semantic commit after the mechanical gate. | commit, `VERIFICATION.md` |
+| `sdlc-close` | Follow-up triage and a review of the epic's whole diff. | epic status `done` |
+| `sdlc-pr` | Local PR draft. Publishes only on an explicit request. | `.sdlc/pr/` |
+
+## How quality is enforced
+
+- **Independent test oracle.** A test author who never sees the
+  implementation writes tests from the acceptance criteria. They must fail
+  before the build. They are frozen, and only an arbiter ruling can change
+  them.
+- **Frozen snapshots.** Critics review a hashed snapshot taken after the
+  build. A finding must quote the exact line. The commit gate refuses
+  anything that differs from that snapshot.
+- **Receipts, not claims.** Commands run through `sdlc run`, which writes
+  the log and a receipt with the exit code and log hash. A report cannot
+  claim a pass the receipt does not show.
+- **Two loop types.** Research loops (orientation, review) end when every
+  finding is confirmed or refuted. Fix loops (spec review, task, close) end
+  when no confirmed finding at a `block_on` severity remains. Nits never
+  block. They go to follow-ups and are triaged when the epic closes.
+- **Arbiter.** Uncertain verdicts, repeated findings, and builder disputes
+  get one final ruling. Only questions of intent reach the user.
+- **Model diversity.** `[models]` assigns models per role group. Keep the
+  verifier and arbiter on a different model from the builder and critics.
+- **Risk tiers.** Low-risk tasks get three critics. High-risk tasks add
+  security, integration, and an adversary.
+- **Epic close.** A whole-epic review catches breakage between tasks and
+  checks every acceptance criterion, including the global ones.
+- **Flaky and mutation checks.** New tests rerun `flaky_runs` times. An
+  optional `mutate` command gives the tests critic hard evidence.
+
+## Rules the pack enforces
+
+- Detect the VCS with `jj root` first, then git. Never mix the two.
+- Never push or publish without an explicit request in the current session.
+- One semantic commit per task, at most 68 characters, no spec ids.
+- The code rules in `sdlc/references/gates.md`: comments explain why, never
+  what; doc comments on public items; no spec ids in source; no
+  speculative abstraction.
+- Dependencies only through the package manager, recorded by
+  `sdlc run --dep`, and vetted by the `supply` critic.
+
+## Tests
+
+```
+python3 -m unittest discover -s tests -v
+```
+
+The tests drive `sdlc/bin/sdlc` end to end in throwaway jj and git
+repositories.

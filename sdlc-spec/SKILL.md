@@ -1,0 +1,71 @@
+---
+name: sdlc-spec
+description: >
+  Author epics, stories, and tasks from the brief, or from the confirmed
+  findings of a deep review in audit mode. Parallel agents draft each epic,
+  story, and story's task set at independent seams. Every task gets a scope,
+  tests in scope, an interface, a risk tier, test_first, and dependencies.
+  Writes .sdlc/specs/.
+---
+
+# Author specs
+
+Specs are local. Never put their ids into source code, tests, comments, or
+commit messages. Write the underlying fact instead.
+
+`$KIT` is the `sdlc` skill directory, a sibling of this one, and is recorded
+in `.sdlc/HANDOFF.md`. `$SDLC` means `python3 $KIT/bin/sdlc`.
+
+## 1. Establish the source
+
+1. Read `.sdlc/config.toml`, `.sdlc/BRIEF.md`, `.sdlc/ORIENTATION.md`, in
+   audit mode `.sdlc/REVIEW.md`, and `$KIT/references/{layout,templates,gates}.md`.
+2. In build mode, every acceptance item in the brief needs an owner. In
+   audit mode, every confirmed finding with a blocking severity needs an
+   owner, and every other confirmed finding is owned or explicitly deferred.
+3. If intent is ambiguous in a way that changes what gets built, ask the
+   user at most four sharp questions. Otherwise decide and log it in
+   `DECISIONS.md`.
+4. Write `.sdlc/specs/CHANGES/C<NNNN>-<slug>.md` with the accepted, rejected,
+   and deferred items and their source before any spec file.
+
+## 2. Draft in parallel at real seams
+
+Use `$KIT/references/templates.md` for every file. Spawn agents in parallel
+only where their output paths are disjoint. Each gets the project root,
+`$KIT`, the source files, its exact output paths, the template, and the code
+rules in `gates.md`.
+
+1. `epic-architect`, one per epic: `E<NN>-<slug>/EPIC.md` with status
+   `draft`.
+2. `storyteller`, one per story: `STORY-<NN>-<slug>.md`. One
+   user-observable behavior with testable acceptance criteria, edge cases in
+   the test intent, and finding links.
+3. `task-splitter`, one per story: that story's `TASK-<NN>-<slug>.md` files.
+   Task numbers are unique within the epic, so give each splitter its own
+   number range. Each task must be independently committable and must set:
+   - `Files in scope` and `Tests in scope`, as paths, globs, or
+     directories. Include what a real change touches, such as a module
+     registration file.
+   - `Interface`: what the tests may rely on.
+   - `risk` from the definitions under the task template.
+   - `test_first`, true unless the task changes no behavior.
+   - `depends_on`: only tasks whose output this task needs. Leave
+     independent tasks independent.
+4. `trace-linker`: `INDEX.md` with `mode` from the config, and an owner for
+   every source item.
+
+After drafting, you own every spec file.
+
+## 3. Check structure
+
+Run `$SDLC status`. It lints the spec: frontmatter, ids, scopes, interfaces,
+commit subjects, and dependency cycles. Fix every listed problem yourself
+until status moves to `spec-review`. Also confirm by reading:
+
+- Every story has at least one task and one acceptance criterion.
+- Every source item appears in a story's finding links or in the change
+  record's rejected or deferred list.
+- No task writes under `.sdlc/`.
+
+Update `.sdlc/HANDOFF.md`, then return to `sdlc`.

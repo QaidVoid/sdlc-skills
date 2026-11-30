@@ -1,0 +1,80 @@
+# Review loop
+
+Every review in the pack is a run made of rounds. `sdlc` does the
+bookkeeping and decides each round's verdict. This file says what you do
+between those commands. `$SDLC` means `python3 $KIT/bin/sdlc`.
+
+## Run kinds
+
+| Kind | Skill | Loop | Subject |
+| --- | --- | --- | --- |
+| `O` | sdlc-orient | research | the whole repository |
+| `R` | sdlc-review | research | the whole repository, a path set, or changes since a revision |
+| `S` | sdlc-spec-review | fix | one epic's spec files and `INDEX.md` |
+| `T` | sdlc-task | fix | the working-copy change for one task |
+| `X` | sdlc-close | fix | everything an epic changed since its base revision |
+
+A research loop settles what is true. Every finding ends confirmed, refuted,
+or as an open question. It never changes the subject and never blocks on
+what it finds.
+
+A fix loop changes the subject until no confirmed finding with a severity in
+`[review] block_on` remains.
+
+## One round
+
+1. `$SDLC new-run <kind> ...` creates the run and `round-01`.
+   `$SDLC new-round <run>` opens the next round after REWORK.
+2. In a fix loop, make the change first. A builder writes code, or you edit
+   spec files.
+3. `$SDLC snapshot <round>` writes `baseline.sha256`, `subject.txt`,
+   `roles.txt`, and for task and close runs `diff.patch`. It prints the
+   baseline sha and the roles to spawn. The subject is frozen from here.
+   Any further edit belongs to the next round.
+4. In task and close runs, run the gates into `<round>/checks` with
+   `$SDLC run`. If a gate fails, skip the critics and go to step 7.
+5. Spawn every role in `roles.txt` at once, respecting
+   `[harness] max_concurrent`. Each writes `<round>/<role>.md`.
+6. Spawn one verifier per report that has a non-nit finding or claims a
+   previous finding fixed. Each writes `<round>/verify/<role>.check.md`.
+7. Run `$SDLC reconcile <round>` and act on the verdict.
+
+| Verdict | Action |
+| --- | --- |
+| `RERUN` | Respawn each listed missing or invalid role with the validator errors. Same round, same path. After two failed respawns of one role, treat the round as NEEDS_USER. |
+| `ARBITRATE` | Spawn one arbiter with `RECONCILED.md`, the reports it names, and the builder's report. It writes `<round>/arbiter.md`. Reconcile again. |
+| `REWORK` | Open the next round and change the subject to resolve every item in the `Open` table. |
+| `NEEDS_USER` | Park the subject: `$SDLC park <task>` for a task, `$SDLC set <epic> status=blocked` for an epic. Record what is needed in `.sdlc/BLOCKED.md` and move on to other work. |
+| `BLOCKED` | `rounds_max` was reached with open items. Park the subject as for NEEDS_USER. |
+| `COMPLETE` | Write the phase output. |
+
+## How reconcile decides
+
+- A nit goes to follow-ups without verification.
+- Each other finding takes its verifier's verdict. An arbiter ruling
+  overrides it.
+- The arbiter is needed for every UNSURE verdict. In fix loops it is also
+  needed for a blocking finding still open after a rework round, a finding
+  the builder disputes, and every test the builder disputes. Each key is
+  arbitrated once. An UPHELD fix must be applied as written.
+- A report with status BLOCKED, or a NEEDS_USER ruling in a fix loop, makes
+  the round NEEDS_USER. In a research loop, NEEDS_USER rulings become open
+  questions in the phase output.
+- A failing receipt in `<round>/checks` for a gate key, `test_focused`, or
+  `e2e` in close runs, is a critical open item unless the key is advisory.
+- Open items are confirmed findings with a blocking severity. When a role
+  did not report this round, because a gate failed and critics were
+  skipped, its open items from the previous round stay open.
+- A DISMISSED key stays refuted in later rounds, whatever the critic says.
+- Task and close rounds need a valid receipt in `<round>/checks` for every
+  gate key, for `test_focused` when the task has tests, and for `e2e` in
+  close runs. A missing receipt makes the round RERUN.
+- Confirmed non-blocking findings and nits are appended to
+  `.sdlc/FOLLOWUPS.md` on every verdict except RERUN and ARBITRATE.
+
+Reconcile is the only judge of a round. Do not override its verdict. When
+you believe a finding is wrong, the remedy is the arbiter.
+
+When several roles report the same defect, each keeps its own key. The
+builder fixes it once and every critic marks its own key fixed in the next
+round.

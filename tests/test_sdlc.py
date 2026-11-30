@@ -1,0 +1,637 @@
+"""End-to-end tests for sdlc/bin/sdlc in throwaway jj and git repositories."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+CLI = Path(__file__).resolve().parents[1] / "sdlc" / "bin" / "sdlc"
+TEMPLATE = CLI.parents[1] / "templates" / "config.toml"
+
+TASK = """---
+schema: sdlc-task/2
+id: E01-T01
+epic: E01
+story: E01-S01
+status: queued
+risk: low
+test_first: true
+depends_on: []
+commit: ""
+---
+
+# E01-T01 Add feature
+
+## Goal
+
+Add the feature function.
+
+## Covers
+
+- AC-01
+
+## Interface
+
+`feature_x()` returns 1.
+
+## Files in scope
+
+- src/
+
+## Tests in scope
+
+- tests/
+
+## Steps
+
+1. Add the function.
+
+## Commit subject
+
+feat(core): add feature function
+"""
+
+
+class Project:
+    """A temporary repository with an initialized .sdlc/ directory."""
+
+    def __init__(self, vcs: str):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "proj"
+        self.root.mkdir()
+        self.vcs = vcs
+        home = Path(self.tmp.name)
+        jj_config = home / "jj.toml"
+        jj_config.write_text('[user]\nname = "Test"\nemail = "test@example.com"\n')
+        self.env = dict(os.environ, JJ_CONFIG=str(jj_config), GIT_CONFIG_GLOBAL=os.devnull,
+                        GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="Test",
+                        GIT_AUTHOR_EMAIL="test@example.com", GIT_COMMITTER_NAME="Test",
+                        GIT_COMMITTER_EMAIL="test@example.com")
+        self.write("src/lib.py", "def base():\n    return 0\n")
+        self.write("README.md", "project\n")
+        if vcs == "jj":
+            self.sh("jj", "git", "init")
+            self.sh("jj", "commit", "-m", "chore: initial")
+        else:
+            self.sh("git", "init", "-q")
+            self.sh("git", "add", "-A")
+            self.sh("git", "commit", "-qm", "chore: initial")
+        self.sdlc("init")
+        config = TEMPLATE.read_text()
+        for old, new in (('build = []', 'build = "true"'),
+                         ('test = []', "test = \"sh -c 'test ! -f FAIL'\""),
+                         ('verify = []', 'verify = "true"'),
+                         ('test_focused = ""', 'test_focused = "grep -q {filter} src/lib.py"'),
+                         ('add_prefixes = [', 'add_prefixes = ["true add", ')):
+            config = config.replace(old, new)
+        (self.root / ".sdlc/config.toml").write_text(config)
+        self.write(".sdlc/BRIEF.md", "---\nschema: sdlc-brief/2\n---\n\n# Need\n\nA feature.\n")
+        self.write(".sdlc/ORIENTATION.md", "# Orientation\n")
+
+    def close(self) -> None:
+        self.tmp.cleanup()
+
+    def write(self, name: str, text: str) -> Path:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def sh(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=self.root, env=self.env, capture_output=True, text=True)
+        if check and proc.returncode != 0:
+            raise AssertionError(f"{args} failed:\n{proc.stdout}\n{proc.stderr}")
+        return proc
+
+    def sdlc(self, *args: str, code: int | None = 0) -> str:
+        proc = subprocess.run(["python3", str(CLI), *args], cwd=self.root, env=self.env,
+                              capture_output=True, text=True)
+        if code is not None and proc.returncode != code:
+            raise AssertionError(f"sdlc {' '.join(args)} exited {proc.returncode}, "
+                                 f"expected {code}:\n{proc.stdout}\n{proc.stderr}")
+        return proc.stdout + proc.stderr
+
+    def field(self, output: str, key: str) -> str:
+        for line in output.splitlines():
+            if line.startswith(f"{key}: "):
+                return line.split(": ", 1)[1]
+        raise AssertionError(f"{key} not in output:\n{output}")
+
+    def config_sha(self) -> str:
+        return self.sdlc("config-sha").strip()
+
+    def spec(self, task: str = TASK) -> None:
+        self.write(".sdlc/specs/INDEX.md", "---\nschema: sdlc-spec/2\nmode: build\n---\n# Spec\n")
+        self.write(".sdlc/specs/E01-core/EPIC.md",
+                   "---\nschema: sdlc-epic/2\nid: E01\nstatus: draft\nbase_rev: ''\n---\n# E01\n")
+        self.write(".sdlc/specs/E01-core/STORY-01-feature.md",
+                   "---\nschema: sdlc-story/2\nid: E01-S01\nepic: E01\n---\n# Story\n\n"
+                   "## Acceptance criteria\n\n- AC-01: feature_x returns 1.\n")
+        self.write(".sdlc/specs/E01-core/TASK-01-feature.md", task)
+
+    def report(self, round_dir: Path, role: str, kind: str, status: str, **fields) -> Path:
+        data = {"schema": "sdlc-report/2", "run": round_dir.parent.name,
+                "round": int(round_dir.name.split("-")[1]), "kind": kind, "role": role,
+                "status": status, "config_sha": self.config_sha(), "notes": "done"}
+        manifest = round_dir / "baseline.sha256"
+        if manifest.is_file():
+            data["baseline"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
+        data.update(fields)
+        if kind == "verifier":
+            path = round_dir / "verify" / f"{role[2:]}.check.md"
+        else:
+            path = round_dir / f"{role}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("---\n" + yaml.safe_dump(data, sort_keys=False) + "---\n\n# Notes\n")
+        return path
+
+    def clean_critic(self, round_dir: Path, role: str, **fields) -> Path:
+        subject = (round_dir / "subject.txt").read_text().splitlines()
+        return self.report(round_dir, role, "critic", "CLEAN", findings=[],
+                           coverage={"paths": subject, "dimensions": ["all"]}, **fields)
+
+    def start_task(self) -> Path:
+        self.spec()
+        self.sdlc("set", "E01", "status=clean")
+        self.sdlc("gates")
+        base = self.sdlc("base").strip()
+        self.sdlc("set", "E01", f"base_rev={base}")
+        out = self.sdlc("new-run", "T", "--task", "E01-T01")
+        return self.root / self.field(out, "round")
+
+    def build_round_one(self, buggy: bool = True) -> Path:
+        rnd = self.start_task()
+        self.sdlc("set", "E01-T01", "status=tests")
+        self.write("tests/feature.txt", "feature_x returns 1\n")
+        self.report(rnd, "test-author", "test-author", "COMPLETE",
+                    tests=["tests/feature.txt"], filter="feature_x", covers=["AC-01"])
+        self.sdlc("run", str(rnd / "red"), "test_focused", "--filter", "feature_x", code=1)
+        self.sdlc("freeze", str(rnd / "tests.sha256"), "tests/feature.txt")
+        body = "    return items[len(items)]\n" if buggy else "    return 1\n"
+        self.write("src/lib.py", "def base():\n    return 0\n\n\ndef feature_x(items=(1,)):\n" + body)
+        self.report(rnd, "builder", "builder", "COMPLETE", changed=["src/lib.py"])
+        return rnd
+
+    def gate(self, rnd: Path) -> None:
+        for key in ("build", "test", "verify"):
+            self.sdlc("run", str(rnd / "checks"), key)
+        self.sdlc("run", str(rnd / "checks"), "test_focused", "--filter", "feature_x",
+                  "--repeat", "2")
+
+
+class JjFlow(unittest.TestCase):
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_state_is_untracked_and_phases_advance(self) -> None:
+        p = self.p
+        listed = p.sh("jj", "file", "list").stdout
+        self.assertNotIn(".sdlc", listed)
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "spec")
+        p.spec()
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "spec-review")
+        p.sdlc("set", "E01", "status=clean")
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "gates")
+        p.sdlc("gates")
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "task")
+        self.assertEqual(p.field(out, "target"), "E01-T01")
+
+    def test_full_task_rework_then_commit(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        out = p.sdlc("snapshot", str(rnd))
+        self.assertEqual(p.field(out, "roles"), "correctness tests standards")
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS",
+                 findings=[{"id": "F001", "severity": "major", "claim": "index out of range",
+                            "ref": "src/lib.py:6", "quote": "return items[len(items)]",
+                            "impact": "always raises", "fix": "return 1"}],
+                 coverage={"paths": ["src/", "tests/"], "dimensions": ["edge cases"]})
+        p.clean_critic(rnd, "tests", checks=[f".sdlc/runs/{rnd.parent.name}/round-01/checks/test-1.receipt.json"])
+        p.clean_critic(rnd, "standards")
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "len is past the end"}])
+        p.sdlc("check-report", str(rnd / "correctness.md"), str(rnd / "verify/correctness.check.md"))
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "REWORK")
+        self.assertEqual(p.field(out, "open"), "correctness#F001")
+
+        out = p.sdlc("new-round", str(rnd.parent))
+        rnd2 = p.root / p.field(out, "round")
+        p.write("src/lib.py", "def base():\n    return 0\n\n\ndef feature_x(items=(1,)):\n    return 1\n")
+        p.report(rnd2, "builder", "builder", "COMPLETE", changed=["src/lib.py"],
+                 responses=[{"key": "correctness#F001", "action": "fixed", "note": "returns 1"}])
+        p.sdlc("snapshot", str(rnd2))
+        p.gate(rnd2)
+        bad = p.clean_critic(rnd2, "correctness")
+        self.assertIn("previous must mark", p.sdlc("check-report", str(bad), code=1))
+        p.clean_critic(rnd2, "correctness", previous=[{"id": "F001", "status": "fixed"}])
+        p.clean_critic(rnd2, "tests")
+        p.clean_critic(rnd2, "standards")
+        p.report(rnd2, "v-correctness", "verifier", "COMPLETE", verdicts=[],
+                 fixes=[{"id": "F001", "verdict": "FIXED", "reason": "returns 1"}])
+        out = p.sdlc("reconcile", str(rnd2))
+        self.assertEqual(p.field(out, "verdict"), "COMPLETE")
+
+        p.sdlc("set", "E01-T01", "status=clean")
+        task = p.root / ".sdlc/specs/E01-core/TASK-01-feature.md"
+        original = task.read_text()
+        task.write_text(original.replace("feat(core): add feature function",
+                                         "feat(core): add feature for E01-T01"))
+        self.assertIn("subject mentions", p.sdlc("check-commit", "E01-T01", code=1))
+        task.write_text(original)
+        out = p.sdlc("check-commit", "E01-T01")
+        command = p.field(out, "commit")
+        p.sh("sh", "-c", command)
+        out = p.sdlc("record-commit", "E01-T01")
+        self.assertTrue(p.field(out, "committed"))
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "close")
+
+    def test_change_after_review_blocks_commit(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        for role in ("correctness", "tests", "standards"):
+            p.clean_critic(rnd, role)
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+        p.write("src/lib.py", "def base():\n    return 0\n\n\ndef feature_x(items=(1,)):\n    return 2\n")
+        out = p.sdlc("check-commit", "E01-T01", code=1)
+        self.assertIn("changed after the final review", out)
+        p.write("src/other.py", "x = 1\n")
+        out = p.sdlc("check-commit", "E01-T01", code=1)
+        self.assertIn("differs from the reviewed snapshot", out)
+
+    def test_validator_rejects_weak_evidence(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        p.write("FAIL", "")
+        p.sdlc("run", str(rnd / "checks"), "test", code=1)
+        (p.root / "FAIL").unlink()
+        receipt = f".sdlc/runs/{rnd.parent.name}/round-01/checks/test-1.receipt.json"
+        path = p.clean_critic(rnd, "tests", checks=[receipt])
+        self.assertIn("is CLEAN but", p.sdlc("check-report", str(path), code=1))
+        path = p.report(rnd, "correctness", "critic", "FINDINGS",
+                        findings=[{"id": "F001", "severity": "major", "claim": "c",
+                                   "ref": "src/lib.py:6", "quote": "(", "impact": "i", "fix": "f"}],
+                        coverage={"paths": ["src/"], "dimensions": ["d"]})
+        out = p.sdlc("check-report", str(path), code=1)
+        self.assertIn("quote does not match", out)
+        self.assertIn("coverage.paths misses subject files: tests/feature.txt", out)
+        path = p.report(rnd, "correctness", "critic", "FINDINGS",
+                        findings=[{"id": "F001", "severity": "major", "claim": "c",
+                                   "ref": "src/lib.py:2", "quote": "return items[len(items)]",
+                                   "impact": "i", "fix": "f"}],
+                        coverage={"paths": ["."], "dimensions": ["d"]})
+        self.assertIn("the quote is at line 6", p.sdlc("check-report", str(path), code=1))
+        log = p.root / receipt.replace(".receipt.json", ".log")
+        log.write_text("all good\n")
+        path = p.clean_critic(rnd, "standards", checks=[receipt])
+        self.assertIn("log is missing or was edited", p.sdlc("check-report", str(path), code=1))
+
+    def test_unsure_goes_to_arbiter_and_gate_failure_reworks(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS",
+                 findings=[{"id": "F001", "severity": "critical", "claim": "c",
+                            "ref": "src/lib.py:6", "quote": "return items[len(items)]",
+                            "impact": "i", "fix": "f"},
+                           {"id": "F002", "severity": "nit", "claim": "name",
+                            "ref": "src/lib.py:5", "quote": "def feature_x(items=(1,)):",
+                            "impact": "i", "fix": "f"}],
+                 coverage={"paths": ["."], "dimensions": ["d"]})
+        p.clean_critic(rnd, "tests")
+        p.clean_critic(rnd, "standards")
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "UNSURE", "reason": "depends on callers"}])
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "ARBITRATE")
+        p.report(rnd, "arbiter", "arbiter", "COMPLETE",
+                 rulings=[{"key": "correctness#F001", "ruling": "UPHELD",
+                           "reason": "default argument hits it", "fix": "return 1"}])
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "REWORK")
+        data = yaml.safe_load((rnd / "RECONCILED.md").read_text().split("---\n")[1])
+        self.assertEqual(data["upheld"], ["correctness#F001"])
+        self.assertEqual([f["key"] for f in data["followups"]], ["correctness#F002"])
+
+        out = p.sdlc("new-round", str(rnd.parent))
+        rnd2 = p.root / p.field(out, "round")
+        p.write("FAIL", "")
+        p.report(rnd2, "builder", "builder", "COMPLETE",
+                 responses=[{"key": "correctness#F001", "action": "fixed", "note": "n"}])
+        p.write("src/lib.py", "def base():\n    return 0\n\n\ndef feature_x(items=(1,)):\n    return 1\n")
+        p.sdlc("snapshot", str(rnd2))
+        p.sdlc("run", str(rnd2 / "checks"), "test", code=1)
+        out = p.sdlc("reconcile", str(rnd2))
+        self.assertEqual(p.field(out, "verdict"), "REWORK")
+        self.assertIn("gate#test-1", p.field(out, "open"))
+
+    def test_missing_verifier_reruns_and_blocked_report_needs_user(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS",
+                 findings=[{"id": "F001", "severity": "major", "claim": "c",
+                            "ref": "src/lib.py:6", "quote": "return items[len(items)]",
+                            "impact": "i", "fix": "f"}],
+                 coverage={"paths": ["."], "dimensions": ["d"]})
+        p.clean_critic(rnd, "tests")
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "RERUN")
+        self.assertEqual(p.field(out, "missing"), "standards, v-correctness")
+        p.report(rnd, "standards", "critic", "BLOCKED", findings=[],
+                 coverage={"paths": ["."], "dimensions": ["d"]}, notes="needs the style guide")
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "r"}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "NEEDS_USER")
+
+    def test_test_dispute_is_arbitrated(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.report(rnd, "builder", "builder", "COMPLETE", changed=["src/lib.py"],
+                 test_disputes=[{"path": "tests/feature.txt", "reason": "contradicts AC-01"}])
+        p.sdlc("snapshot", str(rnd))
+        p.write("FAIL", "")
+        p.sdlc("run", str(rnd / "checks"), "test", code=1)
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "ARBITRATE")
+        p.report(rnd, "arbiter", "arbiter", "COMPLETE",
+                 rulings=[{"key": "test#tests/feature.txt", "ruling": "UPHELD",
+                           "reason": "the test asserts the wrong value", "fix": "assert 1"}])
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "REWORK")
+        self.assertIn("test#tests/feature.txt", p.field(out, "open"))
+
+    def test_rounds_max_blocks(self) -> None:
+        p = self.p
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace("rounds_max = 3", "rounds_max = 1"))
+        rnd = p.build_round_one(buggy=False)
+        p.sdlc("snapshot", str(rnd))
+        p.write("FAIL", "")
+        p.sdlc("run", str(rnd / "checks"), "test", code=1)
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "BLOCKED")
+        self.assertIn("follows REWORK only", p.sdlc("new-round", str(rnd.parent), code=2))
+
+    def test_dependency_receipt_widens_scope(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.write("Cargo.toml", "[package]\nname = 'x'\n")
+        p.write("Cargo.lock", "# lock\n")
+        p.sdlc("snapshot", str(rnd))
+        self.assertIn("supply", (rnd / "roles.txt").read_text())
+        p.gate(rnd)
+        for role in ("correctness", "tests", "standards", "supply"):
+            p.clean_critic(rnd, role)
+        p.sdlc("reconcile", str(rnd))
+        out = p.sdlc("check-commit", "E01-T01", code=1)
+        self.assertIn("without an `sdlc run --dep` receipt", out)
+        p.sdlc("run", str(rnd / "deps"), "--dep", "true add nom")
+        p.sdlc("check-commit", "E01-T01")
+        out = p.sdlc("run", str(rnd / "deps"), "--dep", "true add nom; rm -rf /", code=2)
+        self.assertIn("no shell operators", out)
+
+    def test_research_run_completes_with_findings(self) -> None:
+        p = self.p
+        out = p.sdlc("new-run", "O")
+        rnd = p.root / p.field(out, "round")
+        p.sdlc("snapshot", str(rnd))
+        claim = {"id": "F001", "severity": "info", "claim": "entry point",
+                 "ref": "src/lib.py:1", "quote": "def base():"}
+        for role in ("cartographer", "pipewright", "toolsmith", "warden"):
+            p.report(rnd, role, "scout", "COMPLETE", findings=[claim],
+                     coverage={"paths": ["src/"], "dimensions": ["layout"]})
+            p.report(rnd, f"v-{role}", "verifier", "COMPLETE",
+                     verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "seen"}])
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "COMPLETE")
+        self.assertEqual(p.field(out, "results"), "4 findings")
+
+    def test_spec_lint_finds_cycles_and_bad_subjects(self) -> None:
+        p = self.p
+        p.spec(TASK.replace("depends_on: []", "depends_on: [E01-T02]"))
+        p.write(".sdlc/specs/E01-core/TASK-02-more.md",
+                TASK.replace("E01-T01", "E01-T02").replace("depends_on: []", "depends_on: [E01-T01]")
+                .replace("feat(core): add feature function", "Added stuff."))
+        out = p.sdlc("status")
+        self.assertIn("dependency cycle", out)
+        self.assertIn("subject must be", out)
+        self.assertEqual(p.field(out, "phase"), "spec")
+
+
+class Regressions(unittest.TestCase):
+    """Each test pins a defect found in independent review."""
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def complete_round(self, rnd: Path) -> None:
+        p = self.p
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        for role in ("correctness", "tests", "standards"):
+            p.clean_critic(rnd, role)
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+
+    def test_park_frees_the_working_copy(self) -> None:
+        p = self.p
+        p.build_round_one(buggy=False)
+        out = p.sdlc("park", "E01-T01")
+        self.assertIn("restore: jj edit", out)
+        p.sdlc("base")
+        task = yaml.safe_load((p.root / ".sdlc/specs/E01-core/TASK-01-feature.md").read_text()
+                              .split("---\n")[1])
+        self.assertEqual(task["status"], "blocked")
+
+    def test_missing_gate_receipts_block_completion_and_commit(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        self.complete_round(rnd)
+        shutil.rmtree(rnd / "checks")
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "RERUN")
+        self.assertIn("gate:build", p.field(out, "missing"))
+        self.assertIn("not COMPLETE", p.sdlc("check-commit", "E01-T01", code=1))
+
+    def test_reopen_after_failed_commit_gate(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        self.complete_round(rnd)
+        p.write("src/lib.py", "def base():\n    return 0\n\n\ndef feature_x(items=(1,)):\n    return 1 \n")
+        p.sdlc("check-commit", "E01-T01", code=1)
+        p.sdlc("new-round", str(rnd.parent), code=2)
+        out = p.sdlc("new-round", "--reopen", str(rnd.parent))
+        self.complete_round(p.root / p.field(out, "round"))
+        p.sdlc("check-commit", "E01-T01")
+
+    def test_record_commit_rejects_unreviewed_content(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        self.complete_round(rnd)
+        p.write("src/lib.py", "def base():\n    return 0\n\n\ndef feature_x(items=(1,)):\n    return 9\n")
+        p.sh("jj", "commit", "-m", "feat(core): add feature function")
+        out = p.sdlc("record-commit", "E01-T01", code=1)
+        self.assertIn("differs from the reviewed snapshot", out)
+
+    def test_jj_commit_command_handles_special_paths(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.write("src/[id]/page (copy).py", "x = 1\n")
+        self.complete_round(rnd)
+        p.sdlc("set", "E01-T01", "status=clean")
+        out = p.sdlc("check-commit", "E01-T01")
+        p.sh("sh", "-c", p.field(out, "commit"))
+        p.sdlc("record-commit", "E01-T01")
+
+    def test_deletion_after_review_blocks_commit(self) -> None:
+        p = self.p
+        p.write("src/other.py", "y = 2\n")
+        p.sh("jj", "commit", "-m", "chore: add other")
+        rnd = p.build_round_one(buggy=False)
+        self.complete_round(rnd)
+        (p.root / "src/other.py").unlink()
+        self.assertIn("differs from the reviewed snapshot", p.sdlc("check-commit", "E01-T01", code=1))
+
+    def finding_round(self, rnd: Path, verdict: str = "CONFIRMED", extra: list | None = None) -> None:
+        p = self.p
+        p.report(rnd, "correctness", "critic", "FINDINGS",
+                 findings=[{"id": "F001", "severity": "major", "claim": "c",
+                            "ref": "src/lib.py:6", "quote": "return items[len(items)]",
+                            "impact": "i", "fix": "f"}] + (extra or []),
+                 coverage={"paths": ["."], "dimensions": ["d"]})
+        p.clean_critic(rnd, "tests")
+        p.clean_critic(rnd, "standards")
+        verdicts = [{"id": "F001", "verdict": verdict, "reason": "r"}]
+        verdicts += [{"id": f["id"], "verdict": "CONFIRMED", "reason": "r"} for f in extra or []]
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE", verdicts=verdicts)
+
+    def test_gate_failure_carries_open_findings_and_followups_survive(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        minor = {"id": "F002", "severity": "minor", "claim": "minor issue", "ref": "src/lib.py:1",
+                 "quote": "def base():", "impact": "i", "fix": "f"}
+        self.finding_round(rnd, extra=[minor])
+        p.sdlc("reconcile", str(rnd))
+        self.assertIn("correctness#F002", (p.root / ".sdlc/FOLLOWUPS.md").read_text())
+        rnd2 = p.root / p.field(p.sdlc("new-round", str(rnd.parent)), "round")
+        p.report(rnd2, "builder", "builder", "COMPLETE",
+                 responses=[{"key": "correctness#F001", "action": "fixed", "note": "n"}])
+        p.sdlc("snapshot", str(rnd2))
+        p.write("FAIL", "")
+        p.sdlc("run", str(rnd2 / "checks"), "test", code=1)
+        out = p.sdlc("reconcile", str(rnd2))
+        self.assertIn("correctness#F001", p.field(out, "open"))
+
+    def test_dismissed_finding_stays_dismissed(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        self.finding_round(rnd, verdict="UNSURE")
+        p.sdlc("reconcile", str(rnd))
+        p.report(rnd, "arbiter", "arbiter", "COMPLETE",
+                 rulings=[{"key": "correctness#F001", "ruling": "DISMISSED", "reason": "fine"}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+        rnd2 = p.root / p.field(p.sdlc("new-round", "--reopen", str(rnd.parent)), "round")
+        p.sdlc("snapshot", str(rnd2))
+        p.gate(rnd2)
+        self.finding_round(rnd2)
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd2)), "verdict"), "COMPLETE")
+
+    def test_gates_run_on_base_when_dirty_and_build_failure_blocks(self) -> None:
+        p = self.p
+        p.spec()
+        p.sdlc("set", "E01", "status=clean")
+        p.write("FAIL", "")
+        out = p.sdlc("gates")
+        self.assertIn("running gates on the base revision", out)
+        self.assertIn("advisory: none", out)
+        self.assertNotIn("sdlc-gates", p.sh("jj", "workspace", "list").stdout)
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('build = "true"', 'build = "false"'))
+        p.sdlc("gates", code=1)
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "blocked")
+
+    def test_malformed_and_blocked_reports_do_not_crash(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", ["CLEAN"], findings=[{"id": {"F001": 1}}])
+        p.report(rnd, "tests", "critic", "BLOCKED", notes="needs fixtures")
+        p.clean_critic(rnd, "standards")
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertIn("invalid: .sdlc/runs", out)
+        path = p.report(rnd, "correctness", "critic", "FINDINGS",
+                        findings=[{"id": "F001", "severity": "major", "claim": "c",
+                                   "ref": "src/lib.py:2-6", "quote": "return 0\n\n\ndef feature_x(items=(1,)):",
+                                   "impact": "i", "fix": "f"}],
+                        coverage={"paths": ["."], "dimensions": ["d"]})
+        p.sdlc("check-report", str(path))
+        p.sdlc("check-report", str(rnd / "tests.md"))
+
+
+class GitFlow(unittest.TestCase):
+    def setUp(self) -> None:
+        self.p = Project("git")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_commit_with_untracked_files(self) -> None:
+        p = self.p
+        self.assertEqual(p.sh("git", "ls-files", ".sdlc").stdout, "")
+        rnd = p.build_round_one(buggy=False)
+        p.sdlc("snapshot", str(rnd))
+        self.assertIn("tests/feature.txt", (rnd / "subject.txt").read_text())
+        p.gate(rnd)
+        for role in ("correctness", "tests", "standards"):
+            p.clean_critic(rnd, role)
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+        p.sdlc("set", "E01-T01", "status=clean")
+        out = p.sdlc("check-commit", "E01-T01")
+        p.sh("sh", "-c", p.field(out, "commit"))
+        p.sdlc("record-commit", "E01-T01")
+        task = yaml.safe_load((p.root / ".sdlc/specs/E01-core/TASK-01-feature.md").read_text()
+                              .split("---\n")[1])
+        self.assertEqual(task["status"], "committed")
+        self.assertEqual(task["commit"], p.sh("git", "rev-parse", "HEAD").stdout.strip())
+
+
+class Install(unittest.TestCase):
+    def test_pack_installs_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = CLI.parents[2]
+            for skill in repo.glob("sdlc*"):
+                if skill.is_dir():
+                    shutil.copytree(skill, Path(tmp) / skill.name)
+            proc = subprocess.run(["python3", str(Path(tmp) / "sdlc/bin/sdlc"),
+                                   "check-install", tmp], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

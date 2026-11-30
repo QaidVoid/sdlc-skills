@@ -1,0 +1,181 @@
+# Report schema
+
+Every subagent writes one Markdown file with YAML frontmatter. The
+frontmatter is the contract that `sdlc check-report` and `sdlc reconcile`
+read. The body holds reasoning that does not fit in fields.
+
+Before returning, every child runs `python3 $KIT/bin/sdlc check-report
+<its report>` and fixes every error it prints. A report that fails
+validation does not count, whatever its status says.
+
+## Common keys
+
+```yaml
+---
+schema: sdlc-report/2
+run: T0003-e01-t02
+round: 1
+kind: critic
+role: correctness
+baseline: <sha printed by sdlc snapshot>
+config_sha: <sha printed by sdlc config-sha>
+status: FINDINGS
+notes: <short closing statement, required when status is BLOCKED>
+---
+```
+
+- `run` is the run directory name. `round` is the round number as an
+  integer.
+- `kind` is one of `scout`, `researcher`, `critic`, `verifier`, `arbiter`,
+  `builder`, `test-author`.
+- `role` comes from `roles.md`. Verifiers use `v-<role>`. Builders,
+  test authors, and the arbiter use their kind as the role.
+- `baseline` is required for every kind except `builder` and `test-author`,
+  which write before the snapshot.
+
+| Kind | Allowed status |
+| --- | --- |
+| scout, researcher | COMPLETE, BLOCKED |
+| critic | CLEAN, FINDINGS, BLOCKED |
+| verifier, arbiter, builder, test-author | COMPLETE, BLOCKED |
+
+A critic is CLEAN only with an empty `findings` list. BLOCKED means the
+agent cannot proceed without something only the user can supply. Say what in
+`notes`.
+
+## Findings
+
+Scouts, researchers, and critics report findings.
+
+```yaml
+findings:
+  - id: F001
+    severity: major
+    claim: <one sentence>
+    ref: src/parse.rs:42
+    quote: "let end = start + len;"
+    impact: <why it matters here>
+    fix: <concrete change>
+coverage:
+  paths: [src/parse.rs, src/lexer/]
+  dimensions: [edge cases, error paths]
+checks:
+  - .sdlc/runs/T0003-e01-t02/round-01/checks/test-1.receipt.json
+previous:
+  - {id: F001, status: fixed}
+```
+
+| Severity | Use for |
+| --- | --- |
+| `critical` | Wrong results, data loss, a security hole, a crash on a normal path. |
+| `major` | Wrong behavior on a realistic edge case, a missing required test, a broken contract. |
+| `minor` | A real defect with low impact, or a maintainability problem with a concrete cost. |
+| `nit` | Style or wording. Never verified, never blocks, goes to follow-ups. |
+| `info` | Scouts only. A structural fact, verified like a finding. |
+
+`[review] block_on` decides which severities block a fix loop. The default
+is critical and major.
+
+Rules the validator enforces:
+
+- `id` looks like `F001` and is unique in the report. An issue keeps its id
+  in later rounds.
+- `ref` is `path:line` or `path:start-end`, at most 41 lines, and the path
+  is in the round snapshot.
+- The cited file must be unchanged since the snapshot.
+- `quote` must match a line in the range, either as the whole trimmed line
+  or as a substring of at least 20 characters. A multi-line quote must match
+  consecutive lines. When the quote is elsewhere, the validator prints the
+  right line number.
+- `impact` and `fix` are required except for `info`.
+- When the round has a subject, `coverage.paths` must cover every subject
+  file as an exact path, a directory, or a glob.
+- `checks` lists receipt paths written by `sdlc run`. A CLEAN report cannot
+  cite a failing receipt unless its key is advisory.
+- From round 2, a critic's `previous` must mark every finding of its role
+  that the last `RECONCILED.md` left open as `fixed` or `open`. An `open`
+  entry must appear again in `findings` with the same id.
+
+## Verifier
+
+```yaml
+kind: verifier
+role: v-correctness
+verdicts:
+  - id: F001
+    verdict: CONFIRMED
+    reason: <why, from the code>
+  - id: F002
+    verdict: REFUTED
+    reason: <why>
+    ref: src/parse.rs:30
+    quote: "if len == 0 { return Ok(()) }"
+fixes:
+  - {id: F003, verdict: FIXED, reason: <what changed>}
+```
+
+- One verdict per finding in the checked report, except nits. Verdict is
+  `CONFIRMED`, `REFUTED`, or `UNSURE`.
+- `REFUTED` needs `ref` and `quote` that contradict the claim. Any `ref` is
+  citation-checked.
+- One `fixes` entry per `previous` item the critic marked `fixed`. Verdict is
+  `FIXED` or `NOT_FIXED`.
+- A verifier is spawned only for reports with a non-nit finding or a
+  claimed fix.
+
+## Arbiter
+
+```yaml
+kind: arbiter
+role: arbiter
+rulings:
+  - key: correctness#F001
+    ruling: UPHELD
+    reason: <decision with evidence>
+    fix: <exact change>
+```
+
+- One ruling per key in `pending_arbiter` of the round's `RECONCILED.md`.
+  Keys are `<role>#<id>` or `test#<path>`.
+- Ruling is `UPHELD`, `DISMISSED`, or `NEEDS_USER`. UPHELD in a fix loop
+  needs `fix`. A key that has been upheld is not arbitrated again.
+
+## Builder
+
+```yaml
+kind: builder
+role: builder
+changed: [src/parse.rs, tests/parse.rs]
+scope_additions:
+  - {path: src/lib.rs, reason: <why the task needs it>}
+dependencies:
+  - .sdlc/runs/T0003-e01-t02/round-01/deps/dependency-1.receipt.json
+responses:
+  - {key: correctness#F001, action: fixed, note: <what changed>}
+test_disputes:
+  - {path: tests/parse.rs, reason: <why the test contradicts the spec>}
+```
+
+- From round 2, `responses` answers every key in the last `RECONCILED.md`
+  open list. Action is `fixed` or `disputed`.
+- `test_disputes` is the only way to challenge a frozen test. The arbiter
+  rules on it.
+
+## Test author
+
+```yaml
+kind: test-author
+role: test-author
+tests: [tests/parse.rs]
+filter: parse_
+covers: [AC-01, AC-02]
+```
+
+`filter` is required when `[commands] test_focused` is set. It selects only
+the new tests.
+
+## Receipts
+
+`sdlc run` writes `<name>.log` and `<name>.receipt.json` with the command,
+exit code, duration, log hash, config sha, and snapshot. Never write either
+by hand. The validator rejects a receipt whose log hash does not match.
