@@ -38,7 +38,7 @@ snapshot never sees the rest.
           diff.patch
           changes.txt       changed paths at snapshot, deletions included
           checks/           gate logs and receipts
-          correctness@model-a.md        one per instance; plain role name without an ensemble
+          correctness@model-a.md        one per instance, or the plain role name
           verify/correctness@model-a.check.md
           arbiter.md
           RECONCILED.md
@@ -79,7 +79,7 @@ Slugs are lowercase words joined by hyphens, at most five words.
 | `runs/*/round-*/verify/<instance>.check.md` | that instance's verifier |
 | `runs/*/round-*/arbiter.md` | the arbiter |
 | `run.json`, `baseline.sha256`, `subject.txt`, `roles.txt`, `assign.json`, `diff.patch`, `changes.txt`, receipts, `RECONCILED.md`, `VERIFY.md`, `*.VERIFICATION.md` | `sdlc` only |
-| `FOLLOWUPS.md` | `sdlc reconcile` appends; the orchestrator marks triage |
+| `FOLLOWUPS.md` | `sdlc reconcile` appends, and the orchestrator marks triage |
 | spec files during drafting | the drafting agent that owns that file |
 | spec files after drafting | the orchestrator |
 | `BRIEF.md`, `HANDOFF.md`, `ORIENTATION.md`, `REVIEW.md`, `DECISIONS.md`, `BLOCKED.md`, `pr/` | the orchestrator |

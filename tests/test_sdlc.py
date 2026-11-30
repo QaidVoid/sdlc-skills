@@ -145,6 +145,8 @@ class Project:
         manifest = round_dir / "baseline.sha256"
         if manifest.is_file():
             data["baseline"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
+        if kind == "builder":
+            data["approach"] = "Return `1` from `feature_x`. It fits the existing module."
         data.update(fields)
         if kind == "verifier":
             path = round_dir / "verify" / f"{name or role[2:]}.check.md"
@@ -213,7 +215,7 @@ class JjFlow(unittest.TestCase):
         p = self.p
         rnd = p.build_round_one(buggy=True)
         out = p.sdlc("snapshot", str(rnd))
-        self.assertEqual(p.field(out, "roles"), "correctness tests standards")
+        self.assertEqual(p.field(out, "roles"), "correctness tests standards design")
         p.gate(rnd)
         p.report(rnd, "correctness", "critic", "FINDINGS",
                  findings=[{"id": "F001", "severity": "major", "claim": "index out of range",
@@ -222,6 +224,7 @@ class JjFlow(unittest.TestCase):
                  coverage={"paths": ["src/", "tests/"], "dimensions": ["edge cases"]})
         p.clean_critic(rnd, "tests", checks=[f".sdlc/runs/{rnd.parent.name}/round-01/checks/test-1.receipt.json"])
         p.clean_critic(rnd, "standards")
+        p.clean_critic(rnd, "design")
         p.report(rnd, "v-correctness", "verifier", "COMPLETE",
                  verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "len is past the end"}])
         p.sdlc("check-report", str(rnd / "correctness.md"), str(rnd / "verify/correctness.check.md"))
@@ -241,6 +244,7 @@ class JjFlow(unittest.TestCase):
         p.clean_critic(rnd2, "correctness", previous=[{"id": "F001", "status": "fixed"}])
         p.clean_critic(rnd2, "tests")
         p.clean_critic(rnd2, "standards")
+        p.clean_critic(rnd2, "design")
         p.report(rnd2, "v-correctness", "verifier", "COMPLETE", verdicts=[],
                  fixes=[{"id": "F001", "verdict": "FIXED", "reason": "returns 1"}])
         out = p.sdlc("reconcile", str(rnd2))
@@ -266,7 +270,7 @@ class JjFlow(unittest.TestCase):
         rnd = p.build_round_one(buggy=False)
         p.sdlc("snapshot", str(rnd))
         p.gate(rnd)
-        for role in ("correctness", "tests", "standards"):
+        for role in ("correctness", "tests", "standards", "design"):
             p.clean_critic(rnd, role)
         self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
         p.write("src/lib.py", "def base():\n    return 0\n\n\ndef feature_x(items=(1,)):\n    return 2\n")
@@ -298,7 +302,7 @@ class JjFlow(unittest.TestCase):
                                    "ref": "src/lib.py:2", "quote": "return items[len(items)]",
                                    "impact": "i", "fix": "f"}],
                         coverage={"paths": ["."], "dimensions": ["d"]})
-        self.assertIn("the quote is at line 6", p.sdlc("check-report", str(path), code=1))
+        self.assertIn("The quote is at line 6", p.sdlc("check-report", str(path), code=1))
         log = p.root / receipt.replace(".receipt.json", ".log")
         log.write_text("all good\n")
         path = p.clean_critic(rnd, "standards", checks=[receipt])
@@ -319,6 +323,7 @@ class JjFlow(unittest.TestCase):
                  coverage={"paths": ["."], "dimensions": ["d"]})
         p.clean_critic(rnd, "tests")
         p.clean_critic(rnd, "standards")
+        p.clean_critic(rnd, "design")
         p.report(rnd, "v-correctness", "verifier", "COMPLETE",
                  verdicts=[{"id": "F001", "verdict": "UNSURE", "reason": "depends on callers"}])
         out = p.sdlc("reconcile", str(rnd))
@@ -357,9 +362,10 @@ class JjFlow(unittest.TestCase):
         p.clean_critic(rnd, "tests")
         out = p.sdlc("reconcile", str(rnd))
         self.assertEqual(p.field(out, "verdict"), "RERUN")
-        self.assertEqual(p.field(out, "missing"), "standards, v-correctness")
+        self.assertEqual(p.field(out, "missing"), "standards, design, v-correctness")
         p.report(rnd, "standards", "critic", "BLOCKED", findings=[],
                  coverage={"paths": ["."], "dimensions": ["d"]}, notes="needs the style guide")
+        p.clean_critic(rnd, "design")
         p.report(rnd, "v-correctness", "verifier", "COMPLETE",
                  verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "r"}])
         self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "NEEDS_USER")
@@ -400,7 +406,7 @@ class JjFlow(unittest.TestCase):
         p.sdlc("snapshot", str(rnd))
         self.assertIn("supply", (rnd / "roles.txt").read_text())
         p.gate(rnd)
-        for role in ("correctness", "tests", "standards", "supply"):
+        for role in ("correctness", "tests", "standards", "design", "supply"):
             p.clean_critic(rnd, role)
         p.sdlc("reconcile", str(rnd))
         out = p.sdlc("check-commit", "E01-T01", code=1)
@@ -451,7 +457,7 @@ class Regressions(unittest.TestCase):
         p = self.p
         p.sdlc("snapshot", str(rnd))
         p.gate(rnd)
-        for role in ("correctness", "tests", "standards"):
+        for role in ("correctness", "tests", "standards", "design"):
             p.clean_critic(rnd, role)
         self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
 
@@ -523,6 +529,7 @@ class Regressions(unittest.TestCase):
                  coverage={"paths": ["."], "dimensions": ["d"]})
         p.clean_critic(rnd, "tests")
         p.clean_critic(rnd, "standards")
+        p.clean_critic(rnd, "design")
         verdicts = [{"id": "F001", "verdict": verdict, "reason": "r"}]
         verdicts += [{"id": f["id"], "verdict": "CONFIRMED", "reason": "r"} for f in extra or []]
         p.report(rnd, "v-correctness", "verifier", "COMPLETE", verdicts=verdicts)
@@ -568,7 +575,7 @@ class Regressions(unittest.TestCase):
         p.sdlc("set", "E01", "status=clean")
         p.write("FAIL", "")
         out = p.sdlc("gates")
-        self.assertIn("running gates on the base revision", out)
+        self.assertIn("Running gates on the base revision", out)
         self.assertIn("advisory: none", out)
         self.assertNotIn("sdlc-gates", p.sh("jj", "workspace", "list").stdout)
         config = p.root / ".sdlc/config.toml"
@@ -595,6 +602,132 @@ class Regressions(unittest.TestCase):
         p.sdlc("check-report", str(rnd / "tests.md"))
 
 
+class Style(unittest.TestCase):
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_reports_reject_filler_dashes_and_bloat(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        cover = {"paths": ["."], "dimensions": ["d"]}
+
+        def critic(claim: str, fix: str = "Return `1`.") -> str:
+            path = p.report(rnd, "correctness", "critic", "FINDINGS", coverage=cover,
+                            findings=[{"id": "F001", "severity": "major", "claim": claim,
+                                       "ref": "src/lib.py:6", "quote": "return items[len(items)]",
+                                       "impact": "Every call raises.", "fix": fix}])
+            return p.sdlc("check-report", str(path), code=None)
+
+        out = critic("Error handling could potentially be improved \u2014 it is not robust.")
+        self.assertIn('"could potentially" is filler', out)
+        self.assertIn('"robust" is filler', out)
+        self.assertIn("replace the em dash", out)
+        out = critic("Indexing past the end raises; callers crash.")
+        self.assertIn("replace the semicolon", out)
+        out = critic(" ".join(["word"] * 31) + ".")
+        self.assertIn("31 words, the limit is 30", out)
+        out = critic("`items[len(items)]` raises IndexError for every input.",
+                     fix="Replace it with `return 1; // ok` and add a test.")
+        self.assertIn("PASS", out)
+
+    def test_lint_prose_and_spec_and_subject(self) -> None:
+        p = self.p
+        good = p.write("notes/good.md", "---\nx: 1\n---\nThe parser rejects `a; b` input.\n")
+        bad = p.write("notes/bad.md", "We will leverage various tools, etc.\n")
+        self.assertIn("PASS", p.sdlc("lint-prose", str(good)))
+        out = p.sdlc("lint-prose", str(bad), code=1)
+        for phrase in ("leverage", "various", "etc."):
+            self.assertIn(f'"{phrase}"', out)
+        p.spec(TASK.replace("Add the feature function.", "Add a comprehensive feature.")
+               .replace("feat(core): add feature function", "feat(core): add robust feature"))
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "spec")
+        self.assertIn('"comprehensive" is filler', out)
+        self.assertIn('subject: "robust" is filler', out)
+
+
+class Engineering(unittest.TestCase):
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_builder_must_state_approach_and_earn_limitations(self) -> None:
+        p = self.p
+        rnd = p.start_task()
+        path = p.report(rnd, "builder", "builder", "COMPLETE",
+                        limitations=[{"what": "Slow on huge input."}])
+        text = path.read_text().replace("approach:", "unused:")
+        path.write_text(text)
+        out = p.sdlc("check-report", str(path), code=1)
+        self.assertIn("approach is required", out)
+        self.assertIn("the constraint that forces it", out)
+
+    def test_rewrite_mode_needs_a_perf_plan_and_perf_on_every_task(self) -> None:
+        p = self.p
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('mode = "build"', 'mode = "rewrite"'))
+        p.spec()
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "spec")
+        self.assertIn("PERF.md is required", out)
+        sections = "\n\n".join(f"## {title}\n\n{body}" for title, body in (
+            ("Workloads", "| Workload | Input | Command |\n| --- | --- | --- |\n| sort | 1 GB | `bench sort` |"),
+            ("Reference", "| Workload | Reference | Measured how |\n| --- | --- | --- |\n| sort | 9.1 s | hyperfine |"),
+            ("Targets", "| Workload | Target | Stretch |\n| --- | --- | --- |\n| sort | 0.9 s | 0.1 s |"),
+            ("Designs considered", "- Radix sort on prefixes: 10x estimate, chosen."),
+            ("Chosen design", "Radix sort on 8-byte prefixes with a merge pass."),
+            ("Floor", "Reading 1 GB at 10 GB/s takes 0.1 s.")))
+        p.write(".sdlc/specs/PERF.md", "---\nschema: sdlc-perf/1\n---\n\n# Plan\n\n" + sections + "\n")
+        p.sdlc("set", "E01", "status=clean")
+        p.sdlc("gates")
+        rnd = p.root / p.field(p.sdlc("new-run", "T", "--task", "E01-T01"), "round")
+        p.write("src/lib.py", "x = 1\n")
+        self.assertIn("perf", p.field(p.sdlc("snapshot", str(rnd)), "roles").split())
+
+    def test_brief_with_multiline_placeholder_is_unfinished(self) -> None:
+        p = self.p
+        shutil.copyfile(TEMPLATE.parent / "BRIEF.md", p.root / ".sdlc/BRIEF.md")
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "brief")
+
+
+class DocsSite(unittest.TestCase):
+    def setUp(self) -> None:
+        self.p = Project("jj")
+        config = self.p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('site = "none"', 'site = "vitepress"'))
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_site_needs_a_plan_and_docs_tasks_use_docs_critics(self) -> None:
+        p = self.p
+        p.spec()
+        out = p.sdlc("status")
+        self.assertIn("DOCS.md is required", out)
+        self.assertIn("no task has area: docs", out)
+        plan = "\n\n".join(f"## {title}\n\nFilled in for {title.lower()}." for title in (
+            "Identity", "Palette", "Typography", "Logo", "Signature component", "Site map",
+            "Verification"))
+        p.write(".sdlc/specs/DOCS.md", "---\nschema: sdlc-docs/1\n---\n\n# Plan\n\n" + plan + "\n")
+        p.write(".sdlc/specs/E01-core/TASK-02-site.md",
+                TASK.replace("E01-T01", "E01-T02").replace("status: queued", "status: queued\narea: docs")
+                .replace("test_first: true", "test_first: false")
+                .replace("- src/", "- docs/").replace("feat(core): add feature function",
+                                                       "docs: add documentation site"))
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "spec-review")
+        p.sdlc("set", "E01", "status=clean")
+        p.sdlc("gates")
+        rnd = p.root / p.field(p.sdlc("new-run", "T", "--task", "E01-T02"), "round")
+        p.write("docs/index.md", "# Site\n")
+        self.assertEqual(p.field(p.sdlc("snapshot", str(rnd)), "roles"), "docs visual standards")
+
+
 class Ensemble(unittest.TestCase):
     def setUp(self) -> None:
         self.p = Project("jj")
@@ -619,7 +752,8 @@ class Ensemble(unittest.TestCase):
         p.report(rnd, "builder", "builder", "COMPLETE", changed=["src/lib.py"], model="b-one")
         roles = (rnd / "roles.txt").read_text().split()
         self.assertEqual(roles, ["correctness@alpha", "correctness@beta", "tests@alpha",
-                                 "tests@beta", "standards@alpha", "standards@beta"])
+                                 "tests@beta", "standards@alpha", "standards@beta",
+                                 "design@alpha", "design@beta"])
         assign = json.loads((rnd / "assign.json").read_text())
         self.assertEqual(assign["correctness@alpha"]["verifier"], "beta")
         self.assertEqual(assign["correctness@beta"]["verifier"], "gamma")
@@ -631,12 +765,12 @@ class Ensemble(unittest.TestCase):
         cover = {"paths": ["."], "dimensions": ["d"]}
         wrong = p.report(rnd, "correctness", "critic", "FINDINGS", findings=finding,
                          coverage=cover, model="alpha")
-        self.assertIn("write to correctness@alpha", p.sdlc("check-report", str(wrong), code=1))
+        self.assertIn("Write to correctness@alpha", p.sdlc("check-report", str(wrong), code=1))
         wrong.unlink()
         for model in ("alpha", "beta"):
             p.report(rnd, "correctness", "critic", "FINDINGS", name=f"correctness@{model}",
                      findings=finding, coverage=cover, model=model)
-            for role in ("tests", "standards"):
+            for role in ("tests", "standards", "design"):
                 p.report(rnd, role, "critic", "CLEAN", name=f"{role}@{model}", findings=[],
                          coverage=cover, model=model)
         verdict = [{"id": "F001", "verdict": "CONFIRMED", "reason": "past the end"}]
@@ -670,7 +804,7 @@ class GitFlow(unittest.TestCase):
         p.sdlc("snapshot", str(rnd))
         self.assertIn("tests/feature.txt", (rnd / "subject.txt").read_text())
         p.gate(rnd)
-        for role in ("correctness", "tests", "standards"):
+        for role in ("correctness", "tests", "standards", "design"):
             p.clean_critic(rnd, role)
         self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
         p.sdlc("set", "E01-T01", "status=clean")

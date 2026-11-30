@@ -28,7 +28,9 @@ in `.sdlc/HANDOFF.md`. `$SDLC` means `python3 $KIT/bin/sdlc`.
    - the commit hashes,
    - the test plan from the gate receipts with their exit codes,
    - remaining risk from the follow-ups and NEEDS_USER rulings.
-5. List the covered tasks and epics in the draft's frontmatter, so status
+5. Run `$SDLC lint-prose` on the draft and fix every problem. Write it the
+   way the PR example in `$KIT/references/style.md` reads.
+6. List the covered tasks and epics in the draft's frontmatter, so status
    stops asking for this draft. Update `.sdlc/HANDOFF.md` and return to
    `sdlc`.
 

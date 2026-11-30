@@ -55,6 +55,8 @@ verifier or arbiter ruling decides. Put toolsmith's commands in the Commands
 section exactly as quoted, mapped to the `[commands]` keys they would fill.
 List refuted claims nowhere. List open questions in their own section.
 
+Run `$SDLC lint-prose .sdlc/ORIENTATION.md` and fix every problem.
+
 Refresh the map when the user asks or when a later phase finds it wrong.
 Start a new `O` run and replace the file.
 

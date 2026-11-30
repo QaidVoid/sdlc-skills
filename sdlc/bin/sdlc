@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import functools
 import hashlib
 import json
 import os
@@ -40,7 +41,8 @@ STATE = ".sdlc"
 RUN_KINDS = {"O": "orient", "R": "review", "S": "spec-review", "T": "task", "X": "close"}
 RESEARCH_KINDS = {"O", "R"}
 SEVERITIES = ("critical", "major", "minor", "nit", "info")
-TOOL_KEYS = {"test_focused", "mutate", "e2e"}
+TOOL_KEYS = {"test_focused", "mutate", "e2e", "bench", "size"}
+MEASURE_KEYS = ("bench", "size")
 TASK_STATES = ("queued", "tests", "implementing", "reviewing", "clean", "committed", "blocked")
 ACTIVE_STATES = {"tests", "implementing", "reviewing"}
 EPIC_STATES = ("draft", "review", "clean", "closing", "done", "blocked")
@@ -63,7 +65,10 @@ ID_SUBJECT = re.compile(r"\b(?:E\d{2}|S\d{2}|T\d{2}|F\d{3}|[ORSTXC]\d{4})\b")
 ID_WORDS = re.compile(
     r"\b(?:spec|epic|story|task|decision|finding)\s*#?-?\d+\b", re.IGNORECASE)
 REF = re.compile(r"^(?P<path>.+?):(?P<a>\d+)(?:-(?P<b>\d+))?$")
-PLACEHOLDER = re.compile(r"^\s*(?:[-*]\s+)?<[^>\n]+>\s*$", re.MULTILINE)
+PLACEHOLDER = re.compile(r"^\s*(?:[-*]\s+)?<[^<>]+>\s*$", re.MULTILINE)
+DOCS_SECTIONS = ("Identity", "Palette", "Typography", "Logo", "Signature component", "Site map",
+                 "Verification")
+PERF_SECTIONS = ("Workloads", "Reference", "Targets", "Designs considered", "Chosen design", "Floor")
 DEP_META = re.compile(r"[;&|<>`$\n\\]")
 SKIP_DIRS = {"node_modules", "target", "dist", "build", "__pycache__"}
 MAX_REF_SPAN = 40
@@ -130,13 +135,13 @@ def find_root(explicit: str | None) -> Path:
     if explicit:
         root = Path(explicit).resolve()
         if not (root / STATE / "config.toml").is_file():
-            raise Fail(f"{root}/{STATE}/config.toml not found; run `sdlc init` first")
+            raise Fail(f"{root}/{STATE}/config.toml not found. Run `sdlc init` first")
         return root
     start = Path.cwd().resolve()
     for candidate in (start, *start.parents):
         if (candidate / STATE / "config.toml").is_file():
             return candidate
-    raise Fail(f"no {STATE}/config.toml here or in any parent; run `sdlc init`")
+    raise Fail(f"no {STATE}/config.toml here or in any parent. Run `sdlc init`")
 
 
 def load_config(root: Path) -> dict:
@@ -182,7 +187,7 @@ def manifest_globs(cfg: dict) -> list[str]:
 
 
 def model_list(cfg: dict, group: str) -> list[str]:
-    """Return a model group's ids. A string is one model; empty means the harness default."""
+    """Return a model group's ids. A string is one model. Empty means the harness default."""
     value = section(cfg, "models").get(group, "")
     items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
     models = [str(m).strip() for m in items if str(m).strip()]
@@ -290,7 +295,7 @@ def changed_files(root: Path, vcs: str, since: str | None = None) -> list[str]:
         names += capture(["git", "ls-files", "-z", "--others", "--exclude-standard"],
                          root).split("\0")
     else:
-        raise Fail("this step needs jj or git; the project has no VCS")
+        raise Fail("this step needs jj or git. The project has no VCS")
     return sorted({name for name in names if name and not name.startswith(STATE + "/")})
 
 
@@ -403,12 +408,14 @@ def subject_problems(subject: str) -> list[str]:
         return ["commit subject is missing"]
     problems = []
     if len(subject) > 68:
-        problems.append(f"subject is {len(subject)} characters; the maximum is 68")
+        problems.append(f"subject is {len(subject)} characters. The maximum is 68")
     if not SUBJECT.match(subject):
         problems.append(f"subject must be `type: message` or `type(scope): message` "
                         f"with type one of {COMMIT_TYPES.replace('|', ', ')}")
     if subject.endswith("."):
         problems.append("subject must not end with a period")
+    problems.extend(p for p in prose_problems(subject, None, "subject")
+                    if "sentence runs" not in p)
     for pattern in (ID_SUBJECT, ID_CODE, ID_WORDS):
         found = pattern.search(subject)
         if found:
@@ -424,6 +431,83 @@ def in_scope(path: str, patterns: list[str]) -> bool:
         if pattern.endswith("/") and path.startswith(pattern):
             return True
     return False
+
+
+CODE_BLOCK = re.compile(r"```.*?```", re.DOTALL)
+INLINE_CODE = re.compile(r"`[^`\n]*`")
+
+
+@functools.lru_cache(maxsize=1)
+def style_rules() -> tuple[tuple[str, ...], dict[str, int]]:
+    """Read the banned phrases and word limits from references/style.md."""
+    path = KIT / "references" / "style.md"
+    if not path.is_file():
+        return (), {}
+    text = path.read_text(encoding="utf-8")
+    banned = tuple(phrase.lower() for line in md_section(text, "Banned phrases") or []
+                   for phrase in re.findall(r"`([^`]+)`", line))
+    limits = {}
+    for line in md_section(text, "Length limits") or []:
+        row = re.match(r"^\|\s*`([a-z_]+)`\s*\|\s*(\d+)\s*\|", line)
+        if row:
+            limits[row.group(1)] = int(row.group(2))
+    return banned, limits
+
+
+def prose_problems(text: str, field: str | None, label: str) -> list[str]:
+    """Check prose against style.md. Code in backticks or fences is ignored."""
+    banned, limits = style_rules()
+    plain = INLINE_CODE.sub(" ", CODE_BLOCK.sub(" ", text))
+    lower = plain.lower()
+    found = []
+    for phrase in banned:
+        if re.search(rf"(?<![\w-]){re.escape(phrase)}(?![\w-])", lower):
+            found.append(f'{label}: "{phrase}" is filler or vague. State the specific fact.')
+    for mark, name in (("\u2014", "em dash"), ("\u2013", "en dash")):
+        if mark in plain:
+            found.append(f"{label}: replace the {name} with two sentences")
+    if re.search(r"\s--\s", plain):
+        found.append(f"{label}: replace the double hyphen with two sentences")
+    if ";" in plain:
+        found.append(f"{label}: replace the semicolon with two sentences")
+    words = len(plain.split())
+    if field and field in limits and words > limits[field]:
+        found.append(f"{label}: {words} words, the limit is {limits[field]}")
+    if "sentence" in limits:
+        blocks = re.split(r"\n\s*\n|\n(?=\s*(?:[-*+]|\d+\.|#|\|)\s)", plain)
+        longest = max((len(sentence.split()) for block in blocks
+                       for sentence in re.split(r"(?<=[.!?])\s+", " ".join(block.split()))),
+                      default=0)
+        if longest > limits["sentence"]:
+            found.append(f"{label}: a sentence runs {longest} words, the limit is "
+                         f"{limits['sentence']}")
+    return found
+
+
+def markdown_body(path: Path) -> str:
+    _, body = split_frontmatter(path.read_text(encoding="utf-8"))
+    return body
+
+
+PROSE_FIELDS = (("findings", ("claim", "impact", "fix")), ("verdicts", ("reason",)),
+                ("fixes", ("reason",)), ("rulings", ("reason", "fix")),
+                ("scope_additions", ("reason",)), ("test_disputes", ("reason",)),
+                ("responses", ("note",)), ("limitations", ("what", "constraint")))
+
+
+def check_style(errs: list[str], data: dict, body: str) -> None:
+    for key, fields in PROSE_FIELDS:
+        for entry in data.get(key) or []:
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("id") or entry.get("key") or entry.get("path") or key
+            for field in fields:
+                if isinstance(entry.get(field), str):
+                    errs.extend(prose_problems(entry[field], field, f"{key} {name} {field}"))
+    for field in ("notes", "approach"):
+        if isinstance(data.get(field), str):
+            errs.extend(prose_problems(data[field], field, field))
+    errs.extend(prose_problems(body, "body", "report body"))
 
 
 def known_roles() -> set[str]:
@@ -483,6 +567,36 @@ def resolve_epic(root: Path, ident: str) -> Path:
     return path
 
 
+def brief_has_targets(root: Path) -> bool:
+    brief = root / STATE / "BRIEF.md"
+    if not brief.is_file():
+        return False
+    match = re.search(r"^# Performance targets\s*$(.*?)(?=^# |\Z)",
+                      brief.read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL)
+    items = [re.sub(r"^\s*[-*]\s*", "", line).strip(" .").lower()
+             for line in lines_of(match.group(1))] if match else []
+    return any(item and item != "none" for item in items)
+
+
+def plan_problems(root: Path, name: str, sections: tuple[str, ...], reason: str) -> list[str]:
+    """Check that a spec plan file exists and every listed section has real content."""
+    path = specs_dir(root) / name
+    label = relpath(root, path)
+    if not path.is_file():
+        return [f"{label} is required: {reason}"]
+    text = path.read_text(encoding="utf-8")
+    problems = []
+    for title in sections:
+        lines = [line for line in md_section(text, title) or []
+                 if not re.fullmatch(r"\|[\s|:-]*\|", line.strip())
+                 and not re.search(r"<[a-z][^>]*>", line)]
+        if title in ("Workloads", "Reference", "Targets"):
+            lines = lines[1:]
+        if not lines:
+            problems.append(f"{label}: section {title} is empty or still a placeholder")
+    return problems
+
+
 def lint_specs(root: Path, cfg: dict) -> list[str]:
     """Return mechanical spec problems: missing fields, bad subjects, unknown or cyclic deps."""
     problems = []
@@ -528,6 +642,8 @@ def lint_specs(root: Path, cfg: dict) -> list[str]:
             problems.append(f"{label}: status must be one of {', '.join(TASK_STATES)}")
         if not isinstance(task["risk"], str) or task["risk"] not in tiers:
             problems.append(f"{label}: risk must be one of {', '.join(tiers) or '(none configured)'}")
+        if task.get("area", "code") not in ("code", "docs"):
+            problems.append(f"{label}: area must be code or docs")
         if not isinstance(task["test_first"], bool):
             problems.append(f"{label}: test_first must be true or false")
         if not isinstance(task["depends_on"], list):
@@ -545,6 +661,19 @@ def lint_specs(root: Path, cfg: dict) -> list[str]:
             if not md_section(text, "Interface"):
                 problems.append(f"{label}: test_first task needs an Interface section")
         problems.extend(f"{label}: {p}" for p in subject_problems(commit_subject(text)))
+    if cfg.get("mode") == "rewrite" or brief_has_targets(root):
+        problems.extend(plan_problems(root, "PERF.md", PERF_SECTIONS,
+                                      "rewrite mode or brief performance targets"))
+    if section(cfg, "docs").get("site", "none") == "vitepress":
+        problems.extend(plan_problems(root, "DOCS.md", DOCS_SECTIONS,
+                                      '[docs] site is "vitepress"'))
+        if not any(t.get("area") == "docs" for t in tasks):
+            problems.append('[docs] site is "vitepress" but no task has area: docs')
+    spec_files = (sorted(specs_dir(root).glob("E[0-9][0-9]-*/*.md"))
+                  + [specs_dir(root) / n for n in ("INDEX.md", "PERF.md", "DOCS.md")])
+    for path in spec_files:
+        if path.is_file() and not path.name.endswith(".VERIFICATION.md"):
+            problems.extend(prose_problems(markdown_body(path), None, relpath(root, path)))
     for tid, task in ids.items():
         for dep in task.get("depends_on") or []:
             if dep not in ids:
@@ -608,7 +737,7 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
     if not verify.is_file() or read_frontmatter(verify).get("config_sha") != config_sha(cfg):
         return "gates", None, "invoke sdlc-gates", []
     if read_frontmatter(verify).get("blocking"):
-        return ("blocked", None, "the build fails on the baseline; fix it with the user, "
+        return ("blocked", None, "the build fails on the baseline. Fix it with the user, "
                 "then run sdlc-gates again", [f"blocking gate keys: {read_frontmatter(verify)['blocking']}"])
     tasks = load_tasks(root)
     by_id = {t["id"]: t for t in tasks}
@@ -643,7 +772,7 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
             return "task", task["id"], f"invoke sdlc-task for {task['id']}", []
     if parked or any(t.get("status") in ("queued", "blocked") for t in tasks):
         return ("blocked", None,
-                f"nothing runnable remains; report the parked work in {STATE}/BLOCKED.md", [])
+                f"nothing runnable remains. Report the parked work in {STATE}/BLOCKED.md", [])
     return "done", None, "summarize commits, FOLLOWUPS.md, and DECISIONS.md for the user", []
 
 
@@ -692,7 +821,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     print(f"next: {action}")
     warnings = []
     if not (root / STATE / ".gitignore").is_file():
-        warnings.append(f"{STATE}/.gitignore is missing; run `sdlc init` so state stays untracked")
+        warnings.append(f"{STATE}/.gitignore is missing. Run `sdlc init` so state stays untracked")
     if vcs != "none":
         tracked = [n for n in listed_files(root, vcs) if n.startswith(STATE + "/")]
         if tracked:
@@ -700,12 +829,12 @@ def cmd_status(args: argparse.Namespace) -> int:
     if vcs == "jj":
         track = capture(["jj", "config", "get", "snapshot.auto-track"], root, check=False).strip()
         if track and track != "all()":
-            warnings.append(f"jj snapshot.auto-track is {track}; run `jj file track` on new "
+            warnings.append(f"jj snapshot.auto-track is {track}. Run `jj file track` on new "
                             "files before every snapshot")
     verifiers = model_list(cfg, "verifier")
     authors = set(model_list(cfg, "critic")) | set(model_list(cfg, "adversary"))
     if any(all(v == a for v in verifiers) for a in authors):
-        warnings.append("a critic model has no different verifier model; their misses will correlate")
+        warnings.append("a critic model has no different verifier model. Their misses will correlate")
     if vcs == "none":
         warnings.append("no VCS: task, commit, and close phases cannot run")
     for line in problems:
@@ -737,7 +866,7 @@ def cmd_base(args: argparse.Namespace) -> int:
     vcs = detect_vcs(root)
     dirty = changed_files(root, vcs)
     if dirty:
-        raise Fail(f"working copy has changes: {', '.join(dirty[:10])}; set them aside first")
+        raise Fail(f"working copy has changes: {', '.join(dirty[:10])}. Set them aside first")
     if vcs == "jj":
         print(capture(["jj", "log", "-r", "@-", "--no-graph", "-T", "commit_id"], root).strip())
     else:
@@ -790,7 +919,7 @@ def cmd_new_run(args: argparse.Namespace) -> int:
         else:
             base = epic.get("base_rev")
             if not base:
-                raise Fail(f"{relpath(root, epic_path)} has no base_rev; it is set when the "
+                raise Fail(f"{relpath(root, epic_path)} has no base_rev. It is set when the "
                            "epic's first task starts")
             run["since"] = str(base)
             slug = f"{str(epic.get('id', 'epic')).lower()}-close"
@@ -835,7 +964,7 @@ def cmd_new_round(args: argparse.Namespace) -> int:
         raise Fail(f"{relpath(root, last)} is not reconciled yet")
     verdict = read_frontmatter(reconciled).get("verdict") if reconciled.is_file() else None
     if verdict != "REWORK" and not args.reopen:
-        raise Fail(f"{relpath(root, last)} verdict is {verdict}; a new round follows REWORK "
+        raise Fail(f"{relpath(root, last)} verdict is {verdict}. A new round follows REWORK "
                    "only, or pass --reopen after a failed commit gate or a config change")
     nxt = run_dir / f"round-{round_number(last) + 1:02d}"
     nxt.mkdir()
@@ -858,9 +987,15 @@ def round_roles(root: Path, cfg: dict, run: dict, subject_changes: list[str]) ->
     else:
         task = read_frontmatter(root / run["task"])
         tiers = section(review, "task_critics")
-        if not isinstance(task.get("risk"), str) or task.get("risk") not in tiers:
+        if task.get("area") == "docs":
+            roles = list(review.get("docs_critics", []))
+        elif not isinstance(task.get("risk"), str) or task.get("risk") not in tiers:
             raise Fail(f"task risk {task.get('risk')!r} has no entry in [review.task_critics]")
-        roles = list(tiers[task["risk"]])
+        else:
+            roles = list(tiers[task["risk"]])
+    if (kind in ("T", "X") and cfg.get("mode") == "rewrite" and "perf" not in roles
+            and not (kind == "T" and read_frontmatter(root / run["task"]).get("area") == "docs")):
+        roles.append("perf")
     if kind in ("T", "X") and any(matches_any(p, manifest_globs(cfg)) for p in subject_changes):
         roles += [r for r in review.get("conditional_critics", []) if r not in roles]
     unknown = sorted(set(roles) - known_roles())
@@ -880,7 +1015,7 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     run = load_run(round_dir.parent)
     baseline = round_dir / "baseline.sha256"
     if baseline.exists():
-        raise Fail(f"{relpath(root, round_dir)} is already snapshotted; start a new round")
+        raise Fail(f"{relpath(root, round_dir)} is already snapshotted. Start a new round")
     kind = run["kind"]
     changes: list[str] = []
     if kind in ("T", "X"):
@@ -907,7 +1042,7 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     if vcs == "jj":
         track = capture(["jj", "config", "get", "snapshot.auto-track"], root, check=False).strip()
         if track and track != "all()":
-            print(f"warning: auto-track is {track}; untracked new files are not in this snapshot")
+            print(f"warning: auto-track is {track}. Untracked new files are not in this snapshot")
     print(f"baseline: {sha}\nconfig_sha: {config_sha(cfg)}\nsubject: {len(subject)} files")
     print(f"roles: {' '.join(assign)}")
     for name, info in assign.items():
@@ -997,7 +1132,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.publish:
         command = str(section(cfg, "pr").get("publish", "")).strip()
         if not command:
-            raise Fail("[pr] publish is empty; ask the user for the exact command")
+            raise Fail("[pr] publish is empty. Ask the user for the exact command")
         key, commands = "publish", [command]
     elif args.dep:
         prefixes = section(cfg, "dependencies").get("add_prefixes", [])
@@ -1029,8 +1164,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         touched = [s for s in lines_of((round_dir / "subject.txt").read_text(encoding="utf-8"))
                    if not (root / s).is_file() or digest_file(root / s)[0] != manifest[s][0]]
         if touched:
-            print(f"error: the command modified reviewed files: {', '.join(touched)}; "
-                  "fold that change into the next builder round")
+            print(f"error: the command modified reviewed files: {', '.join(touched)}. "
+                  "Fold that change into the next builder round")
             status = 2
     return status
 
@@ -1075,9 +1210,14 @@ def cmd_gates(args: argparse.Namespace) -> int:
     rows = []
     with base_checkout(root, vcs) as workdir:
         if workdir != root:
-            print(f"working copy has changes; running gates on the base revision in {workdir}")
+            print(f"working copy has changes. Running gates on the base revision in {workdir}")
         for key in gate_keys(cfg):
             rows.extend(run_commands(root, cfg, out, key, command_list(cfg, key), cwd=workdir))
+        measures = []
+        for key in MEASURE_KEYS:
+            if command_list(cfg, key):
+                measures.extend(run_commands(root, cfg, out, key, command_list(cfg, key),
+                                             cwd=workdir))
     failing = sorted({r["key"] for r in rows if r["exit_code"] != 0})
     blocking = [k for k in failing if k == "build"]
     advisory = [k for k in failing if k != "build"]
@@ -1086,10 +1226,11 @@ def cmd_gates(args: argparse.Namespace) -> int:
             "advisory": advisory, "blocking": blocking}
     body = ["", "# Verification gates", "", "| Key | Command | Exit | Log |",
             "| --- | --- | --- | --- |"]
-    body += [f"| {r['key']} | `{r['command']}` | {r['exit_code']} | {r['log']} |" for r in rows]
+    body += [f"| {r['key']} | `{r['command']}` | {r['exit_code']} | {r['log']} |"
+             for r in rows + measures]
     if advisory:
         body += ["", "Advisory keys failed on the untouched baseline. Their failures do not "
-                 "block tasks; critics check that changed files add no new diagnostics."]
+                 "block tasks. Critics check that changed files add no new diagnostics."]
     write_frontmatter(root / STATE / "VERIFY.md", data, "\n".join(body) + "\n")
     print(f"advisory: {', '.join(advisory) or 'none'}\nblocking: {', '.join(blocking) or 'none'}")
     return 1 if blocking else 0
@@ -1182,7 +1323,7 @@ def check_citation(errs: list[str], label: str, ref, quote, rnd: Round) -> None:
         return
     current = rnd.current(name)
     if current is None or current[0] != digest:
-        errs.append(f"{label}: {name} changed after the snapshot; findings must cite the "
+        errs.append(f"{label}: {name} changed after the snapshot. Findings must cite the "
                     "snapshot state")
         return
     lines = current[1]
@@ -1191,7 +1332,7 @@ def check_citation(errs: list[str], label: str, ref, quote, rnd: Round) -> None:
         return
     hits = [i + 1 for i in range(len(lines)) if lines[i].strip() and quote_at(
         qlines, [line for line in lines[i:i + 3 * len(qlines)] if line.strip()][:len(qlines)])]
-    hint = f"; the quote is at line {', '.join(map(str, hits[:5]))}" if hits else ""
+    hint = f". The quote is at line {', '.join(map(str, hits[:5]))}" if hits else ""
     errs.append(f"{label}: quote does not match {ref}{hint}")
 
 
@@ -1218,7 +1359,7 @@ def check_receipt(errs: list[str], rnd: Round, name, status: str | None = None) 
     elif receipt.get("baseline") and rnd.baseline and receipt["baseline"] != rnd.baseline:
         errs.append(f"{name}: recorded against a different snapshot")
     elif (status == "CLEAN" and receipt.get("exit_code") != 0
-          and receipt.get("key") not in advisory_keys(rnd.root) | {"mutate"}):
+          and receipt.get("key") not in advisory_keys(rnd.root) | {"mutate", *MEASURE_KEYS}):
         errs.append(f"{name}: report is CLEAN but `{receipt.get('command')}` exited "
                     f"{receipt.get('exit_code')}")
     return receipt
@@ -1378,6 +1519,12 @@ def check_arbiter(errs: list[str], rnd: Round, data: dict, needs: set[str]) -> N
 
 
 def check_builder(errs: list[str], rnd: Round, data: dict) -> None:
+    if not nonempty(data.get("approach")):
+        errs.append("approach is required: the root cause addressed and how the change fits "
+                    "the existing design")
+    for limitation in entries(errs, data, "limitations"):
+        if not nonempty(limitation.get("what")) or not nonempty(limitation.get("constraint")):
+            errs.append("each limitation needs what and the constraint that forces it")
     changed = data.get("changed", [])
     if not isinstance(changed, list):
         errs.append("changed must be a list of paths")
@@ -1468,7 +1615,7 @@ def validate_report(rnd: Round, path: Path, needs: set[str] | None = None) -> tu
         info = rnd.instance(name)
         if info is None:
             listed = [n for n, i in rnd.assign.items() if i["role"] == role]
-            hint = f"; write to {', '.join(listed)}" if listed else ""
+            hint = f". Write to {', '.join(listed)}" if listed else ""
             errs.append(f"{name} is not a role instance in roles.txt{hint}")
         else:
             model = info["model"]
@@ -1482,11 +1629,15 @@ def validate_report(rnd: Round, path: Path, needs: set[str] | None = None) -> tu
         errs.append(f"config_sha must be {rnd.config_sha}")
     if kind in CITED_KINDS:
         if rnd.baseline is None:
-            errs.append("the round has no snapshot; the orchestrator runs `sdlc snapshot` first")
+            errs.append("the round has no snapshot. The orchestrator runs `sdlc snapshot` first")
         elif data.get("baseline") != rnd.baseline:
             errs.append(f"baseline must be {rnd.baseline}")
     if data["status"] == "BLOCKED" and not nonempty(data.get("notes")):
         errs.append("a BLOCKED report must explain in notes what it needs")
+    try:
+        check_style(errs, data, markdown_body(path))
+    except (TypeError, AttributeError) as exc:
+        errs.append(f"malformed report: {type(exc).__name__}: {exc}")
     if data["status"] == "BLOCKED":
         return data, errs
     try:
@@ -1538,10 +1689,12 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
         required = set(gate_keys(rnd.cfg))
         if rnd.kind == "X" and command_list(rnd.cfg, "e2e"):
             required.add("e2e")
+        required.update(k for k in MEASURE_KEYS if command_list(rnd.cfg, k))
+        fail_keys_extra = set(MEASURE_KEYS)
         if (rnd.kind == "T" and command_list(rnd.cfg, "test_focused")
                 and any(rnd.run_dir.glob("round-*/test-author.md"))):
             required.add("test_focused")
-        fail_keys = required | {"test_focused"}
+        fail_keys = (required | {"test_focused"}) - fail_keys_extra
         advisory = advisory_keys(rnd.root)
         seen_keys: set[str] = set()
         for path in sorted((rnd.dir / "checks").glob("*.receipt.json")):
@@ -1560,7 +1713,7 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
                     "key": f"gate#{path.name.removesuffix('.receipt.json')}",
                     "severity": "critical", "ref": receipt["log"],
                     "claim": f"`{receipt['command']}` exited {receipt['exit_code']}",
-                    "fix": "make the command pass; read the log", "upheld": False})
+                    "fix": "make the command pass. Read the log", "upheld": False})
         if not gate_failures:
             missing.extend(f"gate:{k}" for k in sorted(required - seen_keys))
 
@@ -2027,6 +2180,22 @@ def cmd_park(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_lint_prose(args: argparse.Namespace) -> int:
+    """Check Markdown files against the writing rules in references/style.md."""
+    status = 0
+    for item in args.files:
+        path = Path(item).resolve()
+        if not path.is_file():
+            raise Fail(f"file not found: {item}")
+        problems = prose_problems(markdown_body(path), None, item)
+        for problem in problems:
+            print(problem)
+        status = status or (1 if problems else 0)
+    if status == 0:
+        print("PASS")
+    return status
+
+
 def expand_braces(ref: str) -> list[str]:
     match = re.search(r"\{([^{}]+)\}", ref)
     if not match:
@@ -2074,7 +2243,8 @@ def cmd_check_install(args: argparse.Namespace) -> int:
     if template.is_file() and (kit / "references" / "roles.md").is_file():
         review = tomllib.loads(template.read_text(encoding="utf-8")).get("review", {})
         named = set()
-        for key in ("scouts", "researchers", "spec_critics", "close_critics", "conditional_critics"):
+        for key in ("scouts", "researchers", "spec_critics", "close_critics", "conditional_critics",
+                    "docs_critics"):
             named.update(review.get(key, []))
         for tier in review.get("task_critics", {}).values():
             named.update(tier)
@@ -2095,7 +2265,7 @@ def main() -> int:
 
     def add(name: str, func, help_text: str) -> argparse.ArgumentParser:
         p = sub.add_parser(name, help=help_text, description=help_text)
-        p.add_argument("--root", help="project root; found from the current directory by default")
+        p.add_argument("--root", help="project root. Found from the current directory by default")
         p.set_defaults(func=func)
         return p
 
@@ -2127,7 +2297,7 @@ def main() -> int:
     p.add_argument("--repeat", type=int, default=1, help="run each command this many times")
     p.add_argument("--dep", help="package-manager command that adds a dependency")
     p.add_argument("--publish", action="store_true",
-                   help="run [pr] publish; only after an explicit request in the session")
+                   help="run [pr] publish. Only after an explicit request in the session")
     add("gates", cmd_gates, "run gate commands on the baseline and write VERIFY.md")
     p = add("check-report", cmd_check_report, "validate reports")
     p.add_argument("reports", nargs="+")
@@ -2140,6 +2310,8 @@ def main() -> int:
     p.add_argument("task")
     p = add("record-commit", cmd_record_commit, "verify and record a task's commit")
     p.add_argument("task")
+    p = add("lint-prose", cmd_lint_prose, "check Markdown files against the writing rules")
+    p.add_argument("files", nargs="+")
     p = add("park", cmd_park, "set a task's work aside and mark it blocked")
     p.add_argument("task")
     p = add("check-install", cmd_check_install, "verify an installed skill pack")

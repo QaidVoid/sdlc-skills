@@ -8,6 +8,11 @@ Before returning, every child runs `python3 $KIT/bin/sdlc check-report
 <its report>` and fixes every error it prints. A report that fails
 validation does not count, whatever its status says.
 
+Every prose field and the report body follow `style.md`. The validator
+rejects banned phrases, dashes and semicolons used as clause joiners, and
+text over the word limits. Put code, paths, and commands in backticks, where
+the style checks do not apply.
+
 ## Common keys
 
 ```yaml
@@ -151,6 +156,13 @@ rulings:
 ```yaml
 kind: builder
 role: builder
+approach: >
+  The panic comes from an unchecked subtraction in `parse_range`. Validate
+  the order where ranges are built, in `Range::new`, so every caller gets
+  the check. No new type or flag is needed.
+limitations:
+  - what: Ranges over 2^53 lose precision in the JSON output.
+    constraint: The public API returns JSON numbers. The brief keeps the API.
 changed: [src/parse.rs, tests/parse.rs]
 scope_additions:
   - {path: src/lib.rs, reason: <why the task needs it>}
@@ -162,6 +174,10 @@ test_disputes:
   - {path: tests/parse.rs, reason: <why the test contradicts the spec>}
 ```
 
+- `approach` is required: the root cause and how the change fits the
+  existing design, at most 80 words.
+- `limitations` lists every known limitation with the constraint that
+  forces it. See the engineering standard in `gates.md`.
 - From round 2, `responses` answers every key in the last `RECONCILED.md`
   open list. Action is `fixed` or `disputed`.
 - `test_disputes` is the only way to challenge a frozen test. The arbiter

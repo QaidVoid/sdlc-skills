@@ -56,4 +56,5 @@ Write the run's `FINAL.md` in the run directory and copy it to
 4. Open questions from NEEDS_USER rulings.
 5. Coverage: which roles read which paths.
 
-Write no praise. Update `.sdlc/HANDOFF.md`, then return to `sdlc`.
+Write no praise. Run `$SDLC lint-prose .sdlc/REVIEW.md` and fix every
+problem. Update `.sdlc/HANDOFF.md`, then return to `sdlc`.

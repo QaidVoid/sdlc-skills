@@ -1,4 +1,4 @@
-# VCS, gates, commits, PRs, dependencies, and code rules
+# VCS, gates, commits, PRs, dependencies, and the engineering standard
 
 `$SDLC` means `python3 $KIT/bin/sdlc`.
 
@@ -21,7 +21,9 @@ Ask the user to set unrelated changes aside rather than committing them.
 ## Baseline gates
 
 `$SDLC gates` runs every `[commands]` key except the tool keys
-`test_focused`, `mutate`, and `e2e`, on the base revision. With a dirty
+`test_focused`, `mutate`, `e2e`, `bench`, and `size`, on the base revision.
+It also runs `bench` and `size` when they are set, as a baseline for the
+`perf` critic. They never block. With a dirty
 working copy it uses a temporary jj workspace or git worktree, so it never
 needs the user to set work aside. It writes logs and receipts to
 `.sdlc/gates/` and the results to `.sdlc/VERIFY.md`.
@@ -46,6 +48,9 @@ After the builder finishes and the round is snapshotted, run into
    `--repeat <[run] flaky_runs>`, so a flaky new test fails the round,
 3. `mutate` when it is set. Its result is input for the `tests` critic and
    never fails the round by itself.
+4. `bench` and `size` when they are set. The `perf` critic compares them
+   with the baseline logs in `.sdlc/gates/`. They never fail the round by
+   themselves.
 
 `$SDLC run` refuses to leave the snapshot stale. If a command rewrites a
 reviewed file, such as a formatter, it exits 2 and the change goes to the
@@ -121,20 +126,94 @@ dependency that duplicates project code is `minor`, with the replacement
 named. A dependency in `[dependencies] deny` is `critical`.
 `[dependencies] allow` is a hint, not a waiver.
 
-## Code rules
+## Engineering standard
 
-This is the single source for code rules. Other files point here.
+This is the single source for how code is built and judged. Other files
+point here. Every builder plans to it, and every critic reviews against it.
+A violation of the first four parts is a `major` finding, so it blocks.
+
+### Fix the cause, not the symptom
+
+- Find the root cause before changing code. A special case, a retry, a
+  catch-all handler, or a flag that hides a defect is a patch, not a fix.
+- When the clean fix needs a change to existing structure, make that change.
+  If it is too large for the task, the builder reports it, and the
+  orchestrator adds a refactor task that this task depends on. Never ship
+  the patch "for now".
+- Never leave dead code, commented-out code, duplicated logic, or a TODO.
+  Work that remains goes to `FOLLOWUPS.md` with a reason.
+
+### Earn every limitation
+
+A limitation is acceptable only when it names a real constraint: an
+external API, a platform rule, a non-goal in the brief, or a cost measured
+and written down. "Out of scope", "complex", or "would take longer" is not
+a constraint. The builder lists each limitation with its constraint in its
+report. A critic who sees a way to remove the limitation without giving up
+correctness, performance, or clarity reports it as a finding.
+
+### Design for the long term, and no further
+
+- Fit the existing architecture and conventions. Put code where a reader
+  would look for it. Name things for what they mean in the domain.
+- Make the change easy to extend in the direction the brief points, and no
+  other. No speculative abstraction, configuration knob, plugin point, or
+  generic layer for a single caller. Two real callers, or a requirement in
+  the spec, justify an abstraction.
+- Keep modules small and focused, with clear ownership of state and errors.
+- Prefer the standard library and code already in the project over a new
+  dependency.
+
+### Performance ambition
+
+Assume large headroom remains. The current speed is a number to beat, never
+a ceiling.
+
+- Every brief states performance targets, or says they do not matter. A
+  rewrite of an existing tool always sets stretch targets against the
+  original: a workload, the reference number, and a target many times
+  faster. An order of magnitude is the normal ambition for a rewrite. 100x
+  is a fair target when the original does redundant work.
+- Before building, explore designs that could reach the target: the
+  algorithm, data layout, allocation and copying, the I/O strategy,
+  batching, caching, parallelism, and vectorization. Estimate each one and
+  keep the reasoning in `specs/PERF.md`.
+- A target may be missed only with a floor proof. The proof is a profile
+  showing where the time goes, plus a lower bound for that work, such as
+  bytes moved over memory bandwidth or the minimum number of system calls.
+  "Fast enough" or "this is the limit" without that proof is a `major`
+  finding.
+- A concrete opportunity of 2x or more on a measured hot path, at no cost to
+  correctness or clarity, is a `major` finding. Smaller or speculative ideas
+  are `minor` and go to follow-ups.
+- Speed never excuses unclear code. Keep a fast path behind a clean
+  interface, and state its measured gain.
+
+### Performance and size
+
+- Choose data structures and algorithms for the real input sizes. Avoid
+  quadratic work, repeated I/O, N+1 queries, unbounded memory, and blocking
+  calls on hot paths.
+- Do no work that is not needed: no redundant allocation, copying,
+  serialization, or recomputation in loops.
+- For shipped artifacts, keep binary and bundle size in check: no heavy
+  dependency for a small feature, tree-shakeable imports, lazy loading for
+  code not needed at startup.
+- When `[commands] bench` or `size` is set, the `perf` critic compares the
+  round's numbers with the baseline. A regression needs a stated reason
+  that the brief accepts.
+- When performance needs extra complexity, the builder states the measured
+  reason in its report.
+
+### Code rules
 
 - No comment narrates what the code does. A comment is allowed only to
-  explain why: a non-obvious invariant, a workaround, or a constraint the
-  code cannot express.
+  explain why: a non-obvious invariant, a workaround for an external
+  defect, or a constraint the code cannot express. Comments and doc
+  comments follow `style.md`: short, specific, and free of filler.
 - Public modules, functions, types, fields, and exported APIs have doc
   comments.
 - No spec, epic, story, task, acceptance, finding, or decision id appears in
   source, tests, comments, or commit messages. Write the underlying fact.
-- No speculative abstraction, configuration knob, or plugin point for a
-  single caller.
-- Prefer simple, readable, maintainable, performant code. When complexity
-  is needed for performance, the builder states why in its report.
 - Every fixed correctness defect gets a regression test that fails without
   the fix.

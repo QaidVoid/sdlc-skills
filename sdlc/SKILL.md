@@ -29,16 +29,16 @@ judgment calls it cannot.
 1. Run `$SDLC status`. If the phase is `init`, run
    `$SDLC init --root <project root>`. The project root is the repository
    root unless the user names another directory.
-2. Read `$KIT/references/{loop,schema,roles,layout,gates}.md` once.
+2. Read `$KIT/references/{loop,schema,roles,layout,gates,style}.md` once.
 3. Read `.sdlc/HANDOFF.md` if it exists.
 4. Act on the phase. Run `$SDLC status` again after every phase and every
    task. Never derive the phase yourself.
 
 | Phase | Action |
 | --- | --- |
-| `brief` | Write the user's request into `.sdlc/BRIEF.md`. Set `mode` in `config.toml` to `audit` when the user asked for a review or audit, else `build`. Ask only what you cannot infer. |
+| `brief` | Write the user's request into `.sdlc/BRIEF.md`. Set `mode` in `config.toml` to `audit` for a review or audit, `rewrite` for a reimplementation of an existing tool, else `build`. Set `[docs] site` to `vitepress` when the user wants a documentation website. Ask only what you cannot infer. |
 | `orient` | Invoke `sdlc-orient`. |
-| `configure` | Fill `[commands]` from the Commands section of `ORIENTATION.md`. Show the commands to the user and ask once for confirmation. Skip the question when the user supplied them. |
+| `configure` | Fill `[commands]` from the Commands section of `ORIENTATION.md`. With `[docs] site = "vitepress"`, add the `docs` and `docs_verify` keys from `$KIT/references/docs-site.md`. Show the commands to the user and ask once for confirmation. Skip the question when the user supplied them. |
 | `review` | Invoke `sdlc-review`. |
 | `spec` | Invoke `sdlc-spec`. When status lists problems, fix them in the spec files. |
 | `spec-review` | Invoke `sdlc-spec-review` for the target epic. |
@@ -84,7 +84,23 @@ After every phase and every task, rewrite `.sdlc/HANDOFF.md` from
 carries what status cannot know: the kit path, the last report paths, and
 notes for the next session.
 
-## 5. Non-negotiable rules
+## 5. Write and talk like an engineer
+
+Follow `$KIT/references/style.md` in every message and every file.
+
+- Start a message to the user with the outcome: what is done, what is
+  parked, and what you need from them.
+- Use names and counts, not adjectives. "3 tasks committed, E02-T03 parked"
+  beats "great progress".
+- Ask only what is the user's to answer, in a form they can answer in one
+  line.
+- A few sentences need no headings or bullets. No praise, recap, or
+  sign-off.
+- Run `$SDLC lint-prose <file>` on every Markdown file you write, such as the
+  brief, orientation, review, handoff, decisions, blocked entries, change
+  records, and PR drafts. Fix every problem it prints.
+
+## 6. Non-negotiable rules
 
 - Use the detected VCS. jj comes first. Never mix jj and git commands.
 - Never push, publish, or create a pull request without an explicit request

@@ -10,7 +10,7 @@ written by `sdlc`. They have no template here.
 ## .sdlc/BRIEF.md
 
 `sdlc init` copies `$KIT/templates/BRIEF.md`. Keep its sections: Need, Why
-now, Non-goals, Acceptance, Known constraints.
+now, Non-goals, Acceptance, Performance targets, Known constraints.
 
 ## .sdlc/specs/INDEX.md
 
@@ -49,6 +49,93 @@ mode: build
 | Epic | Outcome | Stories |
 | --- | --- | --- |
 | E01 | <Outcome.> | E01-S01, E01-S02 |
+```
+
+## .sdlc/specs/PERF.md
+
+Required in rewrite mode, and whenever the brief sets performance targets.
+`sdlc status` checks that every section below has content.
+
+```markdown
+---
+schema: sdlc-perf/1
+---
+
+# Performance plan
+
+## Workloads
+
+| Workload | Input | Command |
+| --- | --- | --- |
+| <name> | <size and shape> | `<bench command or flag>` |
+
+## Reference
+
+| Workload | Reference | Measured how |
+| --- | --- | --- |
+| <name> | <number with unit> | <tool, machine, runs> |
+
+## Targets
+
+| Workload | Target | Stretch |
+| --- | --- | --- |
+| <name> | <number> | <number many times better> |
+
+## Designs considered
+
+- <Design>: <idea>, estimated <gain>, cost <cost>, <chosen or rejected and why>.
+
+## Chosen design
+
+<The design, why it can reach the stretch target, and where it lives in the
+code.>
+
+## Floor
+
+<Lower bound per workload and how it was derived, such as bytes over memory
+bandwidth or the minimum system calls.>
+```
+
+## .sdlc/specs/DOCS.md
+
+Required when `[docs] site = "vitepress"`. Follow `$KIT/references/docs-site.md`.
+
+```markdown
+---
+schema: sdlc-docs/1
+---
+
+# Documentation plan
+
+## Identity
+
+<The one idea, as a material or metaphor, in two to four sentences.>
+
+## Palette
+
+<Light and dark neutrals, the accent, and supporting colors, as hex values
+with the role of each.>
+
+## Typography
+
+<Display, body, and monospace fonts from Fontsource, and why they fit.>
+
+## Logo
+
+<What the SVG draws and how it reads at 16 pixels.>
+
+## Signature component
+
+<What it shows, how it moves, and its reduced-motion behavior.>
+
+## Site map
+
+<Every page under guide/, reference/, and internals/, one line each.>
+
+## Verification
+
+<How examples are checked: the check package or the verify script, and the
+markers used.>
 ```
 
 ## .sdlc/specs/CHANGES/C<NNNN>-<slug>.md
@@ -137,6 +224,7 @@ id: E01-T01
 epic: E01
 story: E01-S01
 status: queued
+area: code
 risk: medium
 test_first: true
 depends_on: []
@@ -175,7 +263,9 @@ Write "none" when test_first is false.>
 <type>(<scope>): <imperative fact, at most 68 characters>
 ```
 
-Risk picks the critic tier in `[review.task_critics]`.
+`area` is `code` or `docs`. A `docs` task builds the documentation site and
+takes its critics from `[review] docs_critics`. Otherwise risk picks the
+critic tier in `[review.task_critics]`.
 
 - `low`: local change, no new behavior at a trust boundary, easy to revert.
 - `medium`: new behavior or a changed contract.

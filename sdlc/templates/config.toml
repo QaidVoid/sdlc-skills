@@ -4,6 +4,8 @@
 
 schema = "sdlc-config/2"
 # build: brief, orientation, spec, tasks. audit: adds a deep review first.
+# rewrite: build, plus a performance plan in specs/PERF.md with stretch
+# targets against the original, and the perf critic on every task.
 mode = "build"
 
 [commands]
@@ -23,6 +25,12 @@ test_focused = ""
 mutate = ""
 # Optional end-to-end command, a gate when an epic closes.
 e2e = ""
+# Optional measurements, recorded on the baseline and on every task for the
+# perf critic. They never block by themselves.
+# Example: bench = "cargo bench --bench parse -- --noplot"
+bench = ""
+# Example: size = "du -b target/release/app" or "bun run build && du -sb dist"
+size = ""
 
 [run]
 timeout_s = 1800
@@ -34,17 +42,20 @@ rounds_max = 3
 # Severities that block a fix loop. Others go to FOLLOWUPS.md.
 block_on = ["critical", "major"]
 scouts = ["cartographer", "pipewright", "toolsmith", "warden"]
-researchers = ["atlas", "bugcatcher", "sentinel", "racewatch", "errorkeeper", "apiguard", "testprobe", "supply"]
+researchers = ["atlas", "bugcatcher", "sentinel", "racewatch", "errorkeeper", "apiguard", "testprobe", "perfwatch", "supply"]
 spec_critics = ["spec-logic", "spec-coverage", "spec-testability", "spec-consistency"]
-close_critics = ["integration", "correctness", "adversary"]
+close_critics = ["integration", "correctness", "design", "perf", "adversary"]
 # Added to task and close critics when a changed path matches manifest_globs.
 conditional_critics = ["supply"]
 manifest_globs = ["Cargo.toml", "Cargo.lock", "package.json", "package-lock.json", "bun.lock", "bun.lockb", "pnpm-lock.yaml", "yarn.lock", "go.mod", "go.sum", "pyproject.toml", "uv.lock", "poetry.lock", "requirements*.txt", "Gemfile", "Gemfile.lock", "pom.xml", "build.gradle*"]
 
+# Critics for tasks with area: docs.
+docs_critics = ["docs", "visual", "standards"]
+
 [review.task_critics]
-low = ["correctness", "tests", "standards"]
-medium = ["correctness", "tests", "standards", "integration", "adversary"]
-high = ["correctness", "security", "tests", "standards", "integration", "adversary"]
+low = ["correctness", "tests", "standards", "design"]
+medium = ["correctness", "tests", "standards", "design", "perf", "integration", "adversary"]
+high = ["correctness", "security", "tests", "standards", "design", "perf", "integration", "adversary"]
 
 [models]
 # Harness model ids. Each group takes one id or a list. Empty uses the
@@ -72,6 +83,12 @@ max_depth = 2
 cadence = "none"
 # Exact publishing command. It runs only on an explicit request in the session.
 publish = ""
+
+[docs]
+# none | vitepress. With vitepress, the spec plans a documentation site in
+# docs/ following references/docs-site.md, and [commands] gains the docs and
+# docs_verify gate keys.
+site = "none"
 
 [dependencies]
 allow = []

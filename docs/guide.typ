@@ -132,6 +132,9 @@ of computing those things themselves, so they cannot get them wrong.
 - *The whole epic is reviewed at the end.* Tasks that are each clean can
   still break each other, so a final review reads the epic's whole diff and
   checks every acceptance criterion.
+- *No shortcuts.* A `design` critic rejects patches over a defect and
+  limitations claimed without a real constraint. A `perf` critic holds
+  every change to stretch performance targets. See @standards.
 
 == Why it needs little supervision
 
@@ -283,10 +286,10 @@ verdict and never overrides it.
   columns: (auto, 1fr),
   [Group], [Roles and job],
   [Scouts], [`cartographer`, `pipewright`, `toolsmith`, `warden` map layout, data flow, commands, and risk surfaces.],
-  [Researchers], [`atlas`, `bugcatcher`, `sentinel`, `racewatch`, `errorkeeper`, `apiguard`, `testprobe`, `supply` cover eight review dimensions.],
-  [Spec authors], [`epic-architect`, `storyteller`, `task-splitter`, `trace-linker` draft the spec at independent seams.],
+  [Researchers], [`atlas`, `bugcatcher`, `sentinel`, `racewatch`, `errorkeeper`, `apiguard`, `testprobe`, `perfwatch`, `supply` cover nine review dimensions.],
+  [Spec authors], [`epic-architect`, `storyteller`, `task-splitter`, `trace-linker` draft the spec at independent seams. `perf-architect` writes the performance plan and `docs-architect` the documentation plan when needed.],
   [Spec critics], [`spec-logic`, `spec-coverage`, `spec-testability`, `spec-consistency`.],
-  [Task roles], [`test-author` writes failing tests. `builder` makes them pass. Critics `correctness`, `security`, `tests`, `standards`, `integration`, `adversary`, and `supply` review.],
+  [Task roles], [`test-author` writes failing tests. `builder` makes them pass. Critics `correctness`, `security`, `tests`, `standards`, `design`, `perf`, `integration`, `adversary`, and `supply` review. Documentation tasks use `docs` and `visual`.],
   [Shared], [`v-<role>` verifiers check findings. The `arbiter` gives final rulings.],
 )
 
@@ -314,9 +317,11 @@ verify = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings"]
 test_focused = "cargo test --all-targets -- {filter}"
 mutate = "cargo mutants --in-diff {diff}"
 e2e = ""
+bench = "cargo bench --bench parse -- --noplot"
+size = "du -b target/release/app"
 ```
 
-Every key is a *gate key* except three *tool keys*. Gate keys run on the
+Every key is a *gate key* except five *tool keys*. Gate keys run on the
 baseline and on every task. You can add your own, such as `lint`.
 
 - `test_focused` runs only the named tests. `{filter}` is replaced with the
@@ -327,6 +332,9 @@ baseline and on every task. You can add your own, such as `lint`.
   `{diff}` is replaced with the round's `diff.patch`. It never fails a round
   by itself.
 - `e2e` is a gate when an epic closes.
+- `bench` and `size` are measurements. `sdlc gates` records them on the
+  baseline, and every task records them again for the `perf` critic. They
+  never block by themselves.
 
 #table(
   columns: (auto, 1fr),
@@ -345,12 +353,13 @@ baseline and on every task. You can add your own, such as `lint`.
 [review]
 rounds_max = 3
 block_on = ["critical", "major"]
-close_critics = ["integration", "correctness", "adversary"]
+close_critics = ["integration", "correctness", "design", "perf", "adversary"]
+docs_critics = ["docs", "visual", "standards"]
 
 [review.task_critics]
-low = ["correctness", "tests", "standards"]
-medium = ["correctness", "tests", "standards", "integration", "adversary"]
-high = ["correctness", "security", "tests", "standards", "integration", "adversary"]
+low = ["correctness", "tests", "standards", "design"]
+medium = ["correctness", "tests", "standards", "design", "perf", "integration", "adversary"]
+high = ["correctness", "security", "tests", "standards", "design", "perf", "integration", "adversary"]
 ```
 
 The task splitter gives every task a risk. `low` is a local, easily
@@ -415,7 +424,8 @@ warns when a critic model has no different verifier model.]
 #table(
   columns: (auto, 1fr),
   [Section], [What it controls],
-  [`mode`], [`build` goes from the brief to specs. `audit` adds a deep review first and builds specs from its findings.],
+  [`mode`], [`build` goes from the brief to specs. `audit` adds a deep review first and builds specs from its findings. `rewrite` adds a performance plan with stretch targets and puts `perf` on every task.],
+  [`[docs]`], [`site`: `none` or `vitepress`. With `vitepress`, the spec plans a documentation site. See @docs-site.],
   [`[run]`], [`timeout_s` per command, and `flaky_runs`, how often new tests rerun after implementation.],
   [`[harness]`], [`max_concurrent` agents at once and `max_depth` of nesting.],
   [`[pr]`], [`cadence`: `none`, `per_task`, or `per_epic`. `publish`: the exact command, run only on your explicit request.],
@@ -436,6 +446,54 @@ does not.
   [Security-sensitive code], [Add `"security"` to the `low` and `medium` tiers, and to `close_critics`.],
   [Legacy code with lint debt], [Nothing. Gates mark pre-existing failures advisory. See @lint-debt.],
 )
+
+= Engineering and writing standards <standards>
+
+Agents tend to take the cheap way out. They patch over a defect, call a
+solvable problem a limitation, stop at the first speed that works, and pad
+their writing. The pack pushes back on all four, in its rules and in its
+checks. The rules live in `references/gates.md` and `references/style.md`.
+
+== No shortcuts
+
+- *Fix the cause.* A special case, retry, catch-all, or flag that hides a
+  defect is a patch. The `design` critic reports it as `major`.
+- *Earn every limitation.* The builder lists each limitation with the real
+  constraint behind it: an external API, a platform rule, a non-goal, or a
+  measured cost. "Out of scope" or "complex" does not count.
+- *Plan for the long term.* When the clean fix needs existing code
+  reshaped, the reshaping becomes its own task, and the work depends on it.
+  No workaround ships "for now".
+- *And no further.* Speculative abstraction, knobs, and generic layers for a
+  single caller are findings too. Two real callers justify an abstraction.
+
+The builder writes its plan in `approach` before review. The validator
+rejects a builder report without one, and any limitation without its
+constraint.
+
+== Performance ambition
+
+The current speed is a number to beat, never a ceiling.
+
+- Every brief states performance targets, or says they do not matter.
+- In `rewrite` mode, a `perf-architect` measures the original, sets stretch
+  targets such as 10x or 100x, explores designs, and writes `specs/PERF.md`
+  before any epic is drafted. `sdlc status` holds the spec phase until the
+  plan is complete.
+- A target may be missed only with a floor proof: a profile, plus a lower
+  bound for the work, such as bytes over memory bandwidth. Without it, the
+  `perf` critic reports a `major` finding.
+- A measured 2x opportunity on a hot path, at no cost to clarity, is also
+  `major`. Speed never excuses unclear code.
+
+== Writing style
+
+Every report, spec, decision, handoff, PR draft, and commit subject follows
+`references/style.md`: lead with the point, name the file, line, or number,
+say it once, no filler, no em dashes or semicolons. The validator enforces
+the banned phrases and word limits on every report field.
+`sdlc lint-prose <file>` checks any Markdown file. Edit the banned list in
+`style.md` to tune it.
 
 = Workflows
 
@@ -494,7 +552,7 @@ project, and `status` reports `blocked` until it passes.]
 #say[Use the sdlc skill in audit mode. I want a full review of this service,
 then fix everything critical and major.]
 
-With `mode = "audit"`, a deep review runs after orientation. Eight
+With `mode = "audit"`, a deep review runs after orientation. Nine
 researchers read the code in parallel, and every finding is verified. The
 result is `.sdlc/REVIEW.md`. The spec phase then turns every confirmed
 blocking finding into a story, and every other confirmed finding is owned
@@ -625,6 +683,29 @@ start. `sdlc gates` handles this.
 When `test` itself is advisory, the red check needs `test_focused`. Set it,
 or the red-green guarantee is lost for that project.
 
+== Rewrite an existing tool for speed
+
+#say[Use the sdlc skill in rewrite mode. Rewrite our log indexer in Rust. The
+current Python version indexes 10 GB in 14 minutes. Aim for 100x.]
+
+The brief records the workload, the reference number, and the target. The
+`perf-architect` measures the original, explores designs, and writes
+`specs/PERF.md` with the floor estimate. Every task gets the `perf` critic,
+and set `bench` so it compares real numbers against the baseline.
+
+== Build a documentation site <docs-site>
+
+#say[Use the sdlc skill. Add a documentation website for this project.]
+
+The agent sets `[docs] site = "vitepress"`. A `docs-architect` writes
+`specs/DOCS.md`: one idea turned into a visual identity, the palette in
+light and dark, three Fontsource fonts, a hand-drawn SVG logo, a signature
+component, the site map, and how examples are verified. The site lives in
+`docs/` and runs on VitePress with bun. Tasks with `area: docs` build it and
+are reviewed by the `docs` and `visual` critics. The `docs` and
+`docs_verify` gate keys keep the site building and every example working.
+The conventions are in `references/docs-site.md`.
+
 == Large repositories and monorepos
 
 - Orientation hashes every tracked file once per run. That is fast even for
@@ -703,6 +784,7 @@ action.
   [`reconcile ROUND`], [Validate the round, decide the verdict, write `RECONCILED.md`, and append follow-ups.],
   [`set FILE key=value`], [Change frontmatter in a task, epic, or PR draft. Accepts a task or epic id in place of a path.],
   [`park TASK`], [Set a task's work aside, mark it blocked, and print the restore command.],
+  [`lint-prose FILES`], [Check Markdown files against the writing rules in `style.md`.],
   [`check-commit TASK`], [Run the commit gate and print the exact commit command on success.],
   [`record-commit TASK`], [Verify the new commit against the review, mark the task committed, and write `VERIFICATION.md`.],
   [`check-install DIR`], [Verify an installed pack.],
@@ -713,8 +795,8 @@ action.
 #table(
   columns: (1.15fr, 1fr),
   [Message], [Meaning and fix],
-  [`working copy has changes ... set them aside first`], [A task must start clean. Commit or stash your own work, or let the agent park the previous task.],
-  [`quote does not match ... the quote is at line N`], [The line number is off. Use the line the validator names.],
+  [`working copy has changes ... Set them aside first`], [A task must start clean. Commit or stash your own work, or let the agent park the previous task.],
+  [`quote does not match ... The quote is at line N`], [The line number is off. Use the line the validator names.],
   [`... changed after the snapshot`], [A file changed after `snapshot`. Edits belong to the next round.],
   [`coverage.paths misses subject files`], [The critic did not cover every changed file. It must read and list them.],
   [`baseline must be ...` or `config_sha must be ...`], [The report is from another round, or the config changed. Rewrite it with the printed values.],
@@ -729,6 +811,13 @@ action.
   [`model must be ...`], [The report was written by, or labeled with, the wrong model. Use the model `snapshot` assigned.],
   [`... is not a role instance in roles.txt`], [With an ensemble, reports go to `<role>@<model>.md`. Use the file name the message suggests.],
   [`jj snapshot.auto-track is ...`], [Track new files with `jj file track` before each snapshot.],
+  [`"..." is filler or vague`], [Replace the phrase with the specific fact. Put code in backticks.],
+  [`replace the semicolon with two sentences`], [Split the sentence. Dashes get the same message.],
+  [`N words, the limit is M`], [Shorten the field. Long reasoning goes in the report body.],
+  [`approach is required`], [The builder report must state the root cause and how the change fits.],
+  [`each limitation needs what and the constraint`], [Name the constraint, or remove the limitation.],
+  [`PERF.md is required`], [Rewrite mode or brief targets need the performance plan first.],
+  [`DOCS.md is required`], [A documentation site needs its plan before the epics.],
 )
 
 = Files <files>
@@ -747,7 +836,7 @@ action.
   [`BLOCKED.md`], [the agent], [Parked work and what it needs.],
   [`gates/`], [script], [Baseline logs and receipts.],
   [`pr/`], [the agent], [Local PR drafts.],
-  [`specs/`], [the agent], [`INDEX.md`, change records, and one directory per epic with stories, tasks, and verification records.],
+  [`specs/`], [the agent], [`INDEX.md`, `PERF.md`, `DOCS.md`, change records, and one directory per epic with stories, tasks, and verification records.],
   [`runs/<run>/run.json`], [script], [Run kind, subject, task or epic.],
   [`runs/<run>/round-NN/`], [script, agents], [Snapshot, subject, roles, diff, receipts, reports, verifier checks, arbiter rulings, and `RECONCILED.md`.],
 )
@@ -758,9 +847,11 @@ The shared contracts live in the `sdlc` skill directory:
 - `references/schema.md`: every report field the validator checks.
 - `references/roles.md`: the role catalog, model groups, and contracts.
 - `references/gates.md`: VCS rules, gates, the commit gate, dependency
-  policy, and the code rules.
+  policy, and the engineering standard.
 - `references/layout.md`: the file tree, ids, ownership, and state machines.
 - `references/templates.md`: templates for every file the agent writes.
+- `references/style.md`: the writing rules, banned phrases, and word limits.
+- `references/docs-site.md`: how documentation sites are built and judged.
 
 = Glossary
 
@@ -770,7 +861,8 @@ The shared contracts live in the `sdlc` skill directory:
 / Finding key: `<instance>#F001`, unique within a round.
 / Instance: One role on one model, such as `correctness@model-a`. Without an ensemble, the instance is the role.
 / Fix loop: A run that changes its subject until no blocking finding remains.
-/ Gate key: Any `[commands]` key except `test_focused`, `mutate`, and `e2e`.
+/ Floor proof: A profile plus a lower bound for the work, required before a performance target may be missed.
+/ Gate key: Any `[commands]` key except the tool keys `test_focused`, `mutate`, `e2e`, `bench`, and `size`.
 / Park: Moving a blocked task's work out of the working copy so other tasks can run.
 / Receipt: The JSON record `sdlc run` writes for every command, with the exit code and log hash.
 / Red run: The test run before implementation that must fail.

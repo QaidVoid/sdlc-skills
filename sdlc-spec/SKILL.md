@@ -36,6 +36,16 @@ only where their output paths are disjoint. Each gets the project root,
 `$KIT`, the source files, its exact output paths, the template, and the code
 rules in `gates.md`.
 
+0. `perf-architect`, in rewrite mode or when the brief sets performance
+   targets, runs first and alone. It measures the reference, sets stretch
+   targets, explores designs, and writes `specs/PERF.md`. The epics follow
+   its chosen design.
+   `docs-architect`, when `[docs] site = "vitepress"`, also runs before the
+   epics and writes `specs/DOCS.md` following
+   `$KIT/references/docs-site.md`. The site gets its own epic of
+   `area: docs` tasks: scaffold and theme, logo and home page, then content
+   and example verification. Feature tasks that change user-visible
+   behavior put the matching pages in their own scope.
 1. `epic-architect`, one per epic: `E<NN>-<slug>/EPIC.md` with status
    `draft`.
 2. `storyteller`, one per story: `STORY-<NN>-<slug>.md`. One
@@ -52,6 +62,12 @@ rules in `gates.md`.
    - `test_first`, true unless the task changes no behavior.
    - `depends_on`: only tasks whose output this task needs. Leave
      independent tasks independent.
+
+   Plan for the long term. When the clean design needs existing code
+   reshaped first, make that a refactor task the others depend on, instead
+   of tasks that work around the current shape. Follow the engineering
+   standard in `gates.md` in both directions: no shortcuts and no
+   speculative layers.
 4. `trace-linker`: `INDEX.md` with `mode` from the config, and an owner for
    every source item.
 
@@ -60,8 +76,9 @@ After drafting, you own every spec file.
 ## 3. Check structure
 
 Run `$SDLC status`. It lints the spec: frontmatter, ids, scopes, interfaces,
-commit subjects, and dependency cycles. Fix every listed problem yourself
-until status moves to `spec-review`. Also confirm by reading:
+commit subjects, dependency cycles, and the writing rules in `style.md`. Fix
+every listed problem yourself until status moves to `spec-review`. Also
+confirm by reading:
 
 - Every story has at least one task and one acceptance criterion.
 - Every source item appears in a story's finding links or in the change

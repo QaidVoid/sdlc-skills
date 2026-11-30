@@ -29,7 +29,8 @@ Follow `$KIT/references/loop.md` for every round.
 Spawn one critic per instance in `roles.txt` at once, with its assigned
 model. Each writes `<round>/<instance>.md` with kind `critic`.
 
-- `spec-logic`: contradictions, ambiguity, behavior that cannot happen.
+- `spec-logic`: contradictions, ambiguity, behavior that cannot happen, and
+  plans that work around a defect instead of fixing its cause.
 - `spec-coverage`: every source item and acceptance id has an owner.
 - `spec-testability`: every criterion is observable, and every test_first
   task has an Interface the tests can use.

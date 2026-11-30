@@ -32,6 +32,11 @@ Follow `$KIT/references/loop.md` for every round.
    `base_rev` is empty, run `$SDLC set <epic> base_rev=<printed revision>`.
 4. Run `$SDLC new-run T --task <task id>`.
 
+For an `area: docs` task, the builder packet adds
+`$KIT/references/docs-site.md` and `specs/DOCS.md`, and the `docs` and
+`docs_verify` gate keys prove the site builds and its examples run. Give the
+`visual` critic a browser tool when the harness has one.
+
 ## 2. Write failing tests first
 
 Skip this step when `test_first` is false.
@@ -55,7 +60,7 @@ Skip this step when `test_first` is false.
 2. Spawn a fresh `builder` on the `builder` model printed for this round.
    Its packet has the
    task, its story, the orientation excerpt, the test files and filter, the
-   code rules and dependency policy in `gates.md`, its output path
+   engineering standard and dependency policy in `gates.md`, its output path
    `<round>/builder.md`, and from round 2 the previous `RECONCILED.md`. It
    adds dependencies only with `$SDLC run <round>/deps --dep "<command>"`.
 3. Run `$SDLC freeze --check <latest tests.sha256 in the run>`. If a frozen
@@ -73,7 +78,8 @@ Skip this step when `test_first` is false.
    - `$SDLC run <round>/checks <key>` for every gate key,
    - `$SDLC run <round>/checks test_focused --filter <filter> --repeat
      <flaky_runs>` when `test_focused` is set,
-   - `$SDLC run <round>/checks mutate` when `mutate` is set.
+   - `$SDLC run <round>/checks mutate` when `mutate` is set,
+   - `$SDLC run <round>/checks bench` and `size` when they are set.
 3. If any gate failed, skip the critics and reconcile now. The round becomes
    REWORK with the failing logs as open items.
 
@@ -84,7 +90,8 @@ Skip this step when `test_first` is false.
    `diff.patch`, `subject.txt`, the receipts, the builder report, the task
    and story, and from round 2 the previous `RECONCILED.md`. The `tests`
    critic also gets the mutation log. The `standards` critic also gets the
-   logs of advisory keys.
+   logs of advisory keys. The `perf` critic also gets the `bench` and `size`
+   logs from `.sdlc/gates/` as the baseline.
 2. Spawn verifiers on their assigned verifier models, then run
    `$SDLC reconcile <round>` and follow `loop.md`.
 3. On ARBITRATE, spawn the `arbiter` on the model `snapshot` printed.
@@ -104,5 +111,8 @@ On COMPLETE:
    the task's `Files in scope` with its reason, and log a decision.
 2. If the builder found the spec wrong, record it in a `CHANGES/` record and
    update the affected spec files.
-3. Run `$SDLC set <task> status=clean`, update `.sdlc/HANDOFF.md`, and
+3. If the builder reported a structural change the clean fix needs beyond
+   this task, add a refactor task with a `CHANGES/` record, and make the
+   affected queued tasks depend on it.
+4. Run `$SDLC set <task> status=clean`, update `.sdlc/HANDOFF.md`, and
    return to `sdlc`. Never commit from this skill.

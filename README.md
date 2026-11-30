@@ -89,10 +89,23 @@ action.
   role runs once per model. Each report is verified by a different model
   than the one that wrote it. Builder, test author, and arbiter lists
   rotate by round.
-- **Risk tiers.** Low-risk tasks get three critics. High-risk tasks add
-  security, integration, and an adversary.
+- **Risk tiers.** Low-risk tasks get four critics, including `design`,
+  which rejects patches and unearned limitations. Higher tiers add `perf`,
+  integration, an adversary, and for high risk, security.
 - **Epic close.** A whole-epic review catches breakage between tasks and
   checks every acceptance criterion, including the global ones.
+- **Plain writing.** `sdlc/references/style.md` sets the writing rules for
+  every agent. The validator rejects filler phrases, vague words, dashes,
+  and overlong fields in every report, and `sdlc lint-prose` checks every
+  document the orchestrator writes.
+- **Documentation sites.** With `[docs] site = "vitepress"`, the spec plans
+  a VitePress site in `docs/` with its own identity: palette, fonts, a
+  hand-drawn SVG logo, a custom home page, and a signature component.
+  Every code example on it is verified. See
+  `sdlc/references/docs-site.md`.
+- **Performance ambition.** Every brief states performance targets. A
+  rewrite sets stretch targets against the original and plans designs in
+  `specs/PERF.md`. A target is missed only with a floor proof.
 - **Flaky and mutation checks.** New tests rerun `flaky_runs` times. An
   optional `mutate` command gives the tests critic hard evidence.
 
@@ -101,9 +114,10 @@ action.
 - Detect the VCS with `jj root` first, then git. Never mix the two.
 - Never push or publish without an explicit request in the current session.
 - One semantic commit per task, at most 68 characters, no spec ids.
-- The code rules in `sdlc/references/gates.md`: comments explain why, never
-  what; doc comments on public items; no spec ids in source; no
-  speculative abstraction.
+- The engineering standard in `sdlc/references/gates.md`. Fix causes, not
+  symptoms. Claim a limitation only with the constraint behind it. Design
+  for the long term without speculative layers. Watch performance and
+  size. Comments explain why, never what.
 - Dependencies only through the package manager, recorded by
   `sdlc run --dep`, and vetted by the `supply` critic.
 
