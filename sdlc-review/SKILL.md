@@ -3,9 +3,9 @@ name: sdlc-review
 description: >
   Run an in-depth review with named parallel researchers and independent
   verifiers. Settles every finding as confirmed, refuted, or an open
-  question, then writes .sdlc/REVIEW.md. Use for a thorough audit of a
-  project, a path set, or the changes since a revision, or to produce input
-  for specs in audit mode.
+  question, then writes .sdlc/review/: an index and one file per area. Use
+  for a thorough review of a project, a path set, or the changes since a
+  revision, without changing anything, or as the input for audit mode.
 ---
 
 # Deep review
@@ -20,7 +20,7 @@ Follow `$KIT/references/loop.md` for the round.
 When the user invokes this skill directly, they want a review and nothing
 else. On a project without `.sdlc/`, run `$SDLC init --mode review`. Review
 mode needs no brief and no gate commands, and `sdlc status` reports `done`
-once `REVIEW.md` exists. Use audit mode through `sdlc` only when the user
+once the review is written. Use audit mode through `sdlc` only when the user
 also asks for fixes.
 
 ## 1. Scope
@@ -52,17 +52,19 @@ verdict is COMPLETE.
 
 ## 4. Write the review
 
-Write the run's `FINAL.md` in the run directory and copy it to
-`.sdlc/REVIEW.md`, using the outline in `$KIT/references/templates.md`:
-
-1. Scope, target, baseline, and config sha.
-2. Confirmed findings by severity with key, `path:line`, impact, and fix.
-3. Refuted findings with the evidence that settled them.
-4. Open questions from NEEDS_USER rulings.
-5. Coverage: which roles read which paths.
-
-Write no praise. Run `$SDLC lint-prose .sdlc/REVIEW.md` and fix every
-problem. Update `.sdlc/HANDOFF.md` and run `$SDLC tmp --clean`.
+1. Run `$SDLC review-report <round>`. It writes `.sdlc/review/` from the
+   reconciled round, and a copy in the run's `FINAL/`:
+   - `INDEX.md`: findings per area and severity, the critical and major
+     findings with links, and coverage by instance and model,
+   - one file per area, such as `security.md`, with every confirmed finding
+     in full: location, quoted line, impact, fix, the verifier's reason or
+     the arbiter's ruling, and the other instances that found it,
+   - `refuted.md` and `questions.md`.
+2. Replace the Summary placeholder in `INDEX.md` with three to six
+   sentences: the overall state, the riskiest areas, and what to fix first.
+   Write no praise. `sdlc status` treats the review as unfinished until the
+   placeholder is gone.
+3. Run `$SDLC lint-prose .sdlc/review/INDEX.md` and fix every problem. Update `.sdlc/HANDOFF.md` and run `$SDLC tmp --clean`.
 
 Then stop when `mode` is `review` or the user invoked this skill directly.
 Summarize the review for the user: the verdict, the confirmed findings by

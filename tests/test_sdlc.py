@@ -750,7 +750,7 @@ class ReviewMode(unittest.TestCase):
         self.assertEqual(p.field(p.sdlc("status"), "phase"), "orient")
         p.write(".sdlc/ORIENTATION.md", "# Orientation\n")
         self.assertEqual(p.field(p.sdlc("status"), "phase"), "review")
-        p.write(".sdlc/REVIEW.md", "# Review\n")
+        p.write(".sdlc/review/INDEX.md", "# Review\n\nAll good.\n")
         out = p.sdlc("status")
         self.assertEqual(p.field(out, "phase"), "done")
         self.assertIn("Change nothing", out)
@@ -766,6 +766,106 @@ class ReviewMode(unittest.TestCase):
             proc = subprocess.run(["python3", str(CLI), "init", "--root", tmp, "--mode", "nope"],
                                   capture_output=True, text=True)
             self.assertEqual(proc.returncode, 2)
+
+
+class ReviewReport(unittest.TestCase):
+    def setUp(self) -> None:
+        self.p = Project("jj")
+        config = self.p.root / ".sdlc/config.toml"
+        text = config.read_text().replace('mode = "build"', 'mode = "review"')
+        text = "\n".join('researchers = ["sentinel", "bugcatcher"]' if line.startswith("researchers =")
+                         else line for line in text.splitlines())
+        config.write_text(text + "\n")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_review_splits_into_area_files_and_needs_a_summary(self) -> None:
+        p = self.p
+        rnd = p.root / p.field(p.sdlc("new-run", "R", "--slug", "full"), "round")
+        p.sdlc("snapshot", str(rnd))
+        cover = {"paths": ["src/"], "dimensions": ["d"]}
+        crash = {"id": "F001", "severity": "critical", "claim": "Base returns the wrong value.",
+                 "ref": "src/lib.py:2", "quote": "return 0", "impact": "Callers break.",
+                 "fix": "Return 1."}
+        p.report(rnd, "sentinel", "researcher", "COMPLETE", coverage=cover, findings=[crash])
+        p.report(rnd, "bugcatcher", "researcher", "COMPLETE", coverage=cover, findings=[
+            dict(crash), dict(crash, id="F002", severity="nit", claim="Name is short.",
+                              ref="src/lib.py:1", quote="def base():"),
+            dict(crash, id="F003", severity="major", claim="False alarm.")])
+        p.report(rnd, "v-sentinel", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "Line 2 returns 0."}])
+        p.report(rnd, "v-bugcatcher", "verifier", "COMPLETE", verdicts=[
+            {"id": "F001", "verdict": "CONFIRMED", "reason": "Seen."},
+            {"id": "F003", "verdict": "REFUTED", "reason": "Not a defect.", "ref": "src/lib.py:1",
+             "quote": "def base():"}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+        p.sdlc("review-report", str(rnd))
+        review = p.root / ".sdlc/review"
+        self.assertEqual(sorted(f.name for f in review.iterdir()),
+                         ["INDEX.md", "correctness.md", "questions.md", "refuted.md", "security.md"])
+        index = (review / "INDEX.md").read_text()
+        self.assertEqual(index.count("Base returns the wrong value."), 1)
+        self.assertIn("[security](security.md) | 1 | 0 | 0 | 0", index)
+        security = (review / "security.md").read_text()
+        self.assertIn("also found by: `bugcatcher#F001`", security)
+        self.assertIn("**Verifier.** Line 2 returns 0.", security)
+        self.assertIn("## Nits", (review / "correctness.md").read_text())
+        self.assertIn("False alarm.", (review / "refuted.md").read_text())
+        self.assertTrue((rnd.parent / "FINAL" / "INDEX.md").is_file())
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "review")
+        (review / "INDEX.md").write_text(index.replace(
+            index.split("## Summary\n\n")[1].split("\n")[0], "One critical defect in `base`."))
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "done")
+
+
+class Cycles(unittest.TestCase):
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_review_then_audit_reuses_the_review(self) -> None:
+        p = self.p
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('mode = "build"', 'mode = "review"'))
+        p.write(".sdlc/review/INDEX.md", "# Review\n\nAll good.\n")
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "done")
+        config.write_text(config.read_text().replace('mode = "review"', 'mode = "audit"'))
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "spec")
+
+    def test_new_cycle_archives_and_continues_numbering(self) -> None:
+        p = self.p
+        p.spec()
+        p.sdlc("set", "E01-T01", "status=implementing")
+        self.assertIn("in progress", p.sdlc("new-cycle", "--mode", "build", code=2))
+        p.sdlc("set", "E01-T01", "status=queued")
+        self.assertIn("--force", p.sdlc("new-cycle", "--mode", "build", code=2))
+        p.sdlc("set", "E01-T01", "status=committed")
+        p.sdlc("set", "E01", "status=done")
+        p.write(".sdlc/review/INDEX.md", "# Review\n\nAll good.\n")
+        out = p.sdlc("new-cycle", "--mode", "audit")
+        self.assertIn("first epic: E02", out)
+        archive = p.root / ".sdlc/archive/001"
+        for name in ("BRIEF.md", "review", "specs", "ORIENTATION.md"):
+            self.assertTrue((archive / name).exists(), name)
+        self.assertTrue((p.root / ".sdlc/runs").is_dir())
+        self.assertIn('mode = "audit"', (p.root / ".sdlc/config.toml").read_text())
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "brief")
+        self.assertIn("cycle: 2", out)
+        p.write(".sdlc/BRIEF.md", "---\nschema: sdlc-brief/2\n---\n\n# Need\n\nNext feature.\n")
+        p.write(".sdlc/ORIENTATION.md", "# Orientation\n")
+        p.write(".sdlc/review/INDEX.md", "# Review\n\nAll good.\n")
+        p.spec()
+        self.assertIn("earlier cycles used this id", p.sdlc("status"))
+
+    def test_review_only_cycle_keeps_the_map(self) -> None:
+        p = self.p
+        out = p.sdlc("new-cycle", "--mode", "build")
+        self.assertIn("kept ORIENTATION.md", out)
+        self.assertIn("first epic: E01", out)
 
 
 class Migration(unittest.TestCase):

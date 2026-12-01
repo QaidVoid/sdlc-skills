@@ -15,7 +15,9 @@ snapshot never sees the rest.
     BRIEF.md                the current request
     HANDOFF.md              notes for the next session
     ORIENTATION.md          repository map
-    REVIEW.md               latest deep review, audit mode
+    review/                 latest deep review: INDEX.md plus one file per area
+    cycle.json              cycle number and the first epic id it may use
+    archive/NNN/            finished cycles, moved here by sdlc new-cycle
     VERIFY.md               baseline gate results, written by sdlc gates
     DECISIONS.md            choices made without asking, for async review
     FOLLOWUPS.md            non-blocking findings, appended by reconcile
@@ -84,7 +86,9 @@ Slugs are lowercase words joined by hyphens, at most five words.
 | spec files during drafting | the drafting agent that owns that file |
 | spec files after drafting | the orchestrator |
 | `tmp/` | `sdlc tmp` hands out directories, and `sdlc tmp --clean` removes them |
-| `BRIEF.md`, `HANDOFF.md`, `ORIENTATION.md`, `REVIEW.md`, `DECISIONS.md`, `BLOCKED.md`, `pr/` | the orchestrator |
+| `review/` | `sdlc review-report`, except the Summary in `INDEX.md` |
+| `cycle.json`, `archive/` | `sdlc new-cycle` |
+| `BRIEF.md`, `HANDOFF.md`, `ORIENTATION.md`, `DECISIONS.md`, `BLOCKED.md`, `pr/` | the orchestrator |
 
 Frontmatter state changes go through `sdlc set` or `sdlc park`, never a
 hand edit.

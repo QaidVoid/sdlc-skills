@@ -41,8 +41,10 @@ commands once for confirmation, and then keeps going until the work is done
 or only you can unblock it.
 
 You can also invoke a phase skill directly. `sdlc-review` on its own runs a
-full review in review mode and stops: it writes `.sdlc/REVIEW.md` and
-changes nothing.
+full review in review mode and stops: it writes `.sdlc/review/`, an index
+plus one file per area, and changes nothing. To fix what it found, switch
+to audit mode. To start the next piece of work after `done`, run
+`sdlc new-cycle --mode <mode>`.
 
 ## Project state
 
@@ -60,7 +62,7 @@ action.
 | --- | --- | --- |
 | `sdlc` | Entry point. Initializes, resumes, sequences phases. | `.sdlc/HANDOFF.md` |
 | `sdlc-orient` | Cited repository map from verified scout claims. | `.sdlc/ORIENTATION.md` |
-| `sdlc-review` | Deep review in audit mode or on request. | `.sdlc/REVIEW.md` |
+| `sdlc-review` | Deep review in audit mode or on request. | `.sdlc/review/` |
 | `sdlc-spec` | Epics, stories, and tasks with scope, interface, risk, and dependencies. | `.sdlc/specs/` |
 | `sdlc-spec-review` | Spec critics per epic until no blocking finding remains. | epic status `clean` |
 | `sdlc-gates` | Baseline run of every gate command. Pre-existing failures become advisory. | `.sdlc/VERIFY.md` |

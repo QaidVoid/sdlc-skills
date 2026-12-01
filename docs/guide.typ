@@ -559,14 +559,38 @@ project, and `status` reports `blocked` until it passes.]
 Invoking the review skill directly means a review and nothing else. On a
 project without `.sdlc/`, the agent runs `sdlc init --mode review`. Review
 mode skips the brief and the gate commands. It maps the repository, runs
-the nine researchers with a verifier for each, and writes
-`.sdlc/REVIEW.md`: confirmed findings by severity with file and line, the
-refuted ones, and open questions. Then `sdlc status` reports `done`, so the
-agent stops. No spec is written, no code changes, and nothing is
-committed.
+the nine researchers with a verifier for each, and writes the review.
+Then `sdlc status` reports `done`, so the agent stops. No spec is written,
+no code changes, and nothing is committed.
+
+The review is a directory, `.sdlc/review/`, written by `sdlc review-report`
+from the reconciled results, so no finding is lost in a summary:
+
+#table(
+  columns: (auto, 1fr),
+  [File], [Contents],
+  [`INDEX.md`], [A summary the agent writes, findings per area and severity, every critical and major finding with a link, and coverage by role and model.],
+  [`security.md`, `correctness.md`, ...], [One file per area. Each confirmed finding in full: location, quoted line, impact, fix, the verifier's reason or the arbiter's ruling, and which other models found it. Nits at the end.],
+  [`refuted.md`], [Findings a verifier or the arbiter rejected, with the reason.],
+  [`questions.md`], [Questions only you can answer.],
+)
 
 Through the orchestrator, say "use the sdlc skill in review mode" for the
 same result.
+
+== Fix what a review found <review-then-fix>
+
+Read the review first, then ask for fixes:
+
+#say[Use the sdlc skill in audit mode. Fix the critical and major findings
+from the review. Leave the CLI flags alone.]
+
+The agent switches `mode` from `review` to `audit` and writes the brief.
+Anything you exclude goes in its Non-goals and is deferred with a reason.
+It confirms the gate commands with you once. The existing review is
+reused, so the spec phase starts at once from the confirmed findings.
+If the code changed a lot since the review, delete `.sdlc/review/` first,
+and audit mode reviews again.
 
 == Audit an existing codebase
 
@@ -575,7 +599,7 @@ then fix everything critical and major.]
 
 With `mode = "audit"`, a deep review runs after orientation. Nine
 researchers read the code in parallel, and every finding is verified. The
-result is `.sdlc/REVIEW.md`. The spec phase then turns every confirmed
+result is `.sdlc/review/`, as in @review-only. The spec phase then turns every confirmed
 blocking finding into a story, and every other confirmed finding is owned
 or explicitly deferred in a change record.
 
@@ -608,6 +632,24 @@ Export. Expected: an empty CSV with headers.]
 The bug becomes a `test_first` task. The test author writes a test that
 reproduces the crash, and the red run proves it fails before the fix. The
 builder fixes it, and that test becomes the regression test.
+
+== Start the next piece of work <new-cycle>
+
+When status says `done` and you want something new in the same project,
+such as a feature after an audit:
+
+#say[Use the sdlc skill. Next, add mirror failover to the downloader.]
+
+The agent runs `sdlc new-cycle --mode build`. That moves the finished
+cycle's brief, review, specs, PR drafts, and gate results to
+`.sdlc/archive/<NNN>/`. The config, decisions, follow-ups, and run history
+stay. Epic numbering continues, so ids never repeat, and `sdlc status`
+shows the cycle and the first free epic. When the archived cycle committed
+code, the orientation is archived too and rebuilt, because the map is out
+of date. A review-only cycle keeps it.
+
+`new-cycle` refuses while a task is in progress, and asks for `--force`
+before it archives queued or parked tasks.
 
 == Resume after an interruption
 
@@ -832,6 +874,8 @@ action.
   [`gates`], [Run every gate key on the base revision and write `VERIFY.md`.],
   [`check-report FILES`], [Validate reports and print every problem in each.],
   [`reconcile ROUND`], [Validate the round, decide the verdict, write `RECONCILED.md`, and append follow-ups.],
+  [`review-report ROUND`], [Render a completed review round into `.sdlc/review/`, with a copy in the run's `FINAL/`.],
+  [`new-cycle --mode MODE`], [Archive the finished cycle and start the next piece of work. `--force` archives unfinished tasks too.],
   [`set FILE key=value`], [Change frontmatter in a task, epic, or PR draft. Accepts a task or epic id in place of a path.],
   [`park TASK`], [Set a task's work aside, mark it blocked, and print the restore command.],
   [`tmp [NAME]`], [Print a fresh scratch directory under `.sdlc/tmp/`. `--clean` removes them all.],
@@ -884,7 +928,9 @@ action.
   [`BRIEF.md`], [the agent], [The request, non-goals, acceptance, constraints.],
   [`HANDOFF.md`], [the agent], [Kit path, last action, notes for the next session.],
   [`ORIENTATION.md`], [the agent], [The verified repository map and commands.],
-  [`REVIEW.md`], [the agent], [The latest deep review.],
+  [`review/`], [script, the agent], [The latest deep review: `INDEX.md` plus one file per area.],
+  [`cycle.json`], [script], [The cycle number and the first free epic id.],
+  [`archive/NNN/`], [script], [Finished cycles moved aside by `sdlc new-cycle`.],
   [`VERIFY.md`], [script], [Baseline gate results, with advisory and blocking keys.],
   [`DECISIONS.md`], [the agent], [Choices made without asking.],
   [`FOLLOWUPS.md`], [script, the agent], [Non-blocking findings and their triage.],

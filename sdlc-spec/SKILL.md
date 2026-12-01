@@ -19,7 +19,7 @@ in `.sdlc/HANDOFF.md`. `$SDLC` means `python3 $KIT/bin/sdlc`.
 ## 1. Establish the source
 
 1. Read `.sdlc/config.toml`, `.sdlc/BRIEF.md`, `.sdlc/ORIENTATION.md`, in
-   audit mode `.sdlc/REVIEW.md`, and `$KIT/references/{layout,templates,gates}.md`.
+   audit mode `.sdlc/review/INDEX.md` and its area files, and `$KIT/references/{layout,templates,gates}.md`.
 2. In build mode, every acceptance item in the brief needs an owner. In
    audit mode, every confirmed finding with a blocking severity needs an
    owner, and every other confirmed finding is owned or explicitly deferred.

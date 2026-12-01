@@ -48,9 +48,24 @@ judgment calls it cannot.
 | `close` | Invoke `sdlc-close` for the target epic. |
 | `pr` | Invoke `sdlc-pr` for the target. |
 | `blocked` | Report `.sdlc/BLOCKED.md` to the user and stop. |
-| `done` | Run `$SDLC tmp --clean`. Summarize the commits, open follow-ups, and decisions for the user. In review mode, summarize `REVIEW.md` and change nothing. |
+| `done` | Run `$SDLC tmp --clean`. Summarize the commits, open follow-ups, and decisions for the user. In review mode, summarize `.sdlc/review/INDEX.md` and change nothing. |
 
-## 2. Run autonomously
+## 2. Continue after a phase ends
+
+- **Review, then fix.** When a review-mode run is done and the user asks to
+  act on it, set `mode = "audit"` in `config.toml` and write the brief: what
+  to fix, and in Non-goals, what to leave alone. The existing
+  `.sdlc/review/` is reused, so status goes on to commands and specs
+  without reviewing again. If the code changed a lot since the review,
+  delete `.sdlc/review/` first.
+- **Next piece of work.** When status says `done` and the user asks for
+  something new, run `$SDLC new-cycle --mode <mode>`. It archives the brief,
+  review, specs, PR drafts, and gate results to `.sdlc/archive/<NNN>/`,
+  keeps the config, decisions, follow-ups, and runs, and continues epic
+  numbering. It also archives the orientation when the cycle committed
+  code, so the map is rebuilt. Then start again from the brief.
+
+## 3. Run autonomously
 
 - Continue from phase to phase without asking for approval. Stop only for
   `blocked`, `done`, a publishing request, or a question only the user can
@@ -65,7 +80,7 @@ judgment calls it cannot.
 - Disputes between agents go to the arbiter, never to the user. See
   `$KIT/references/loop.md`.
 
-## 3. Spawn children
+## 4. Spawn children
 
 - Every child prompt carries the packet in `$KIT/references/roles.md`.
   Children start with zero context.
@@ -77,14 +92,14 @@ judgment calls it cannot.
 - A fresh agent for every builder, test author, critic, verifier, and
   arbiter. Never reuse a child's context across tasks or rounds.
 
-## 4. Handoff
+## 5. Handoff
 
 After every phase and every task, rewrite `.sdlc/HANDOFF.md` from
 `$KIT/references/templates.md`. Status carries the state. The handoff
 carries what status cannot know: the kit path, the last report paths, and
 notes for the next session.
 
-## 5. Write and talk like an engineer
+## 6. Write and talk like an engineer
 
 Follow `$KIT/references/style.md` in every message and every file.
 
@@ -100,7 +115,7 @@ Follow `$KIT/references/style.md` in every message and every file.
   brief, orientation, review, handoff, decisions, blocked entries, change
   records, and PR drafts. Fix every problem it prints.
 
-## 6. Non-negotiable rules
+## 7. Non-negotiable rules
 
 - Use the detected VCS. jj comes first. Never mix jj and git commands.
 - Never push, publish, or create a pull request without an explicit request

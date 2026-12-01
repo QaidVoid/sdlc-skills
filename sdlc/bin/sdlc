@@ -355,6 +355,26 @@ def read_manifest(path: Path) -> dict[str, tuple[str, int]]:
     return entries
 
 
+AREAS = {"atlas": "architecture", "bugcatcher": "correctness", "sentinel": "security",
+         "racewatch": "concurrency", "errorkeeper": "error-handling", "apiguard": "api",
+         "testprobe": "tests", "perfwatch": "performance", "supply": "dependencies"}
+SUMMARY_PLACEHOLDER = ("<Write three to six sentences: the overall state, the riskiest areas, "
+                       "and what to fix first.>")
+
+
+def review_done(root: Path) -> bool:
+    index = root / STATE / "review" / "INDEX.md"
+    return index.is_file() and not PLACEHOLDER.search(index.read_text(encoding="utf-8"))
+
+
+def cycle_info(root: Path) -> dict:
+    """Return the cycle number and the first epic number the current cycle may use."""
+    path = root / STATE / "cycle.json"
+    if path.is_file():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return {"cycle": 1, "first_epic": 1}
+
+
 def scratch_dir(root: Path) -> Path:
     return root / STATE / "tmp"
 
@@ -682,6 +702,9 @@ def lint_specs(root: Path, cfg: dict) -> list[str]:
             problems.append(f"{label}: id must look like E01")
         elif not epic["_path"].parent.name.startswith(f"{epic['id']}-"):
             problems.append(f"{label}: id {epic['id']} does not match its directory")
+        elif int(str(epic["id"])[1:]) < cycle_info(root)["first_epic"]:
+            problems.append(f"{label}: earlier cycles used this id. Number epics from "
+                            f"E{cycle_info(root)['first_epic']:02d}")
         if epic.get("status") not in EPIC_STATES:
             problems.append(f"{label}: status must be one of {', '.join(EPIC_STATES)}")
         if not any(t["_path"].parent == epic["_path"].parent for t in tasks):
@@ -796,13 +819,13 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
     if not (st / "ORIENTATION.md").is_file():
         return "orient", None, "invoke sdlc-orient", []
     if mode == "review":
-        if not (st / "REVIEW.md").is_file():
+        if not review_done(root):
             return "review", None, "invoke sdlc-review", []
-        return "done", None, f"summarize {STATE}/REVIEW.md for the user. Change nothing", []
+        return "done", None, f"summarize {STATE}/review/INDEX.md for the user. Change nothing", []
     if not gate_keys(cfg):
         return ("configure", f"{STATE}/config.toml",
                 "fill [commands] from the toolsmith section of ORIENTATION.md and confirm once", [])
-    if cfg.get("mode", "build") == "audit" and not (st / "REVIEW.md").is_file():
+    if cfg.get("mode", "build") == "audit" and not review_done(root):
         return "review", None, "invoke sdlc-review", []
     if not (specs_dir(root) / "INDEX.md").is_file():
         return "spec", None, "invoke sdlc-spec", []
@@ -901,7 +924,9 @@ def cmd_status(args: argparse.Namespace) -> int:
     vcs = detect_vcs(root)
     phase, target, action, problems = decide(root, cfg)
     print(f"root: {root}\nkit: {KIT}\nvcs: {vcs}\nconfig_sha: {config_sha(cfg)}")
-    print(f"mode: {cfg.get('mode', 'build')}\nphase: {phase}")
+    info = cycle_info(root)
+    print(f"mode: {cfg.get('mode', 'build')}\ncycle: {info['cycle']}  "
+          f"first epic: E{info['first_epic']:02d}\nphase: {phase}")
     if target:
         print(f"target: {target}")
     print(f"next: {action}")
@@ -2015,6 +2040,124 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
     return 0
 
 
+def cell(value) -> str:
+    return str(value or "").replace("|", "\\|").replace("\n", " ")
+
+
+def finding_block(item: dict) -> list[str]:
+    out = [f"### {item['severity']}: {item['claim']}", "",
+           f"- key: `{item['key']}`" + (f", model `{item['model']}`" if item["model"] else ""),
+           f"- where: `{item['ref']}`"]
+    if item.get("also"):
+        out.append(f"- also found by: {', '.join(f'`{k}`' for k in item['also'])}")
+    out += ["", "```", str(item.get("quote", "")).strip(), "```", ""]
+    if item.get("impact"):
+        out.append(f"**Impact.** {item['impact']}")
+        out.append("")
+    if item.get("fix"):
+        out.append(f"**Fix.** {item['fix']}")
+        out.append("")
+    if item.get("ruling"):
+        out.append(f"**Arbiter, {item['ruling']['ruling']}.** {item['ruling']['reason']}")
+        out.append("")
+    elif item.get("verdict"):
+        out.append(f"**Verifier.** {item['verdict']['reason']}")
+        out.append("")
+    return out
+
+
+def cmd_review_report(args: argparse.Namespace) -> int:
+    """Render a completed review round into .sdlc/review/: an index plus one file per area."""
+    root = find_root(args.root)
+    rnd = Round(root, find_round_dir(Path(args.round)))
+    if rnd.kind != "R":
+        raise Fail("review-report renders deep review runs only")
+    result = analyze(rnd)
+    if result["verdict"] != "COMPLETE":
+        raise Fail(f"the round reconciles to {result['verdict']}, not COMPLETE")
+    states = {r["key"]: r["state"] for r in result["results"]}
+    refuted = set(result["refuted"])
+    rulings = {}
+    if (rnd.dir / "arbiter.md").is_file():
+        rulings = {r["key"]: r for r in read_frontmatter(rnd.dir / "arbiter.md").get("rulings") or []}
+    items, coverage = [], []
+    for name in rnd.roles:
+        info = rnd.instance(name) or {"role": name, "model": ""}
+        data = read_frontmatter(rnd.dir / f"{name}.md")
+        verify = rnd.dir / "verify" / f"{name}.check.md"
+        verdicts = {v["id"]: v for v in (read_frontmatter(verify).get("verdicts") or [])} \
+            if verify.is_file() else {}
+        cov = data.get("coverage") or {}
+        coverage.append((name, info.get("model", ""), cov.get("paths") or [], cov.get("dimensions") or []))
+        for finding in data.get("findings") or []:
+            key = f"{name}#{finding['id']}"
+            state = "refuted" if key in refuted else states.get(key)
+            if state is None:
+                continue
+            items.append(dict(finding, key=key, role=info["role"], model=info.get("model", ""),
+                              state=state, verdict=verdicts.get(finding["id"]),
+                              ruling=rulings.get(key)))
+    kept = [i for i in items if i["state"] != "refuted"]
+    for item in kept:
+        item["also"] = [o["key"] for o in kept if o["ref"] == item["ref"] and o is not item]
+    rank = {s: n for n, s in enumerate(SEVERITIES)}
+    out = root / STATE / "review"
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    areas: dict[str, list[dict]] = {}
+    for item in sorted(kept, key=lambda i: (rank[i["severity"]], i["ref"])):
+        areas.setdefault(AREAS.get(item["role"], item["role"]), []).append(item)
+    for area, group in areas.items():
+        lines = [f"# {area.replace('-', ' ').capitalize()}", ""]
+        for item in (i for i in group if i["severity"] != "nit"):
+            lines += finding_block(item)
+        nits = [i for i in group if i["severity"] == "nit"]
+        if nits:
+            lines += ["## Nits", ""] + [f"- `{i['ref']}`: {i['claim']}" for i in nits] + [""]
+        (out / f"{area}.md").write_text("\n".join(lines), encoding="utf-8")
+    refuted_items = [i for i in items if i["state"] == "refuted"]
+    lines = ["# Refuted findings", ""]
+    for item in refuted_items:
+        reason = (item.get("ruling") or item.get("verdict") or {}).get("reason", "")
+        lines += [f"- `{item['key']}` at `{item['ref']}`: {item['claim']}", f"  Refuted: {reason}"]
+    (out / "refuted.md").write_text("\n".join(lines + [""]), encoding="utf-8")
+    lines = ["# Open questions", ""] + [f"- `{q['key']}`: {q['reason']}" for q in result["needs_user"]]
+    (out / "questions.md").write_text("\n".join(lines + [""]), encoding="utf-8")
+    counts = ["| Area | Critical | Major | Minor | Nit |", "| --- | --- | --- | --- | --- |"]
+    for area, group in areas.items():
+        tally = [sum(1 for i in group if i["severity"] == sev) for sev in SEVERITIES[:4]]
+        counts.append(f"| [{area}]({area}.md) | " + " | ".join(map(str, tally)) + " |")
+    blocking = ["| Severity | Where | Claim | Area |", "| --- | --- | --- | --- |"]
+    shown: set[str] = set()
+    for item in sorted(kept, key=lambda i: (rank[i["severity"]], i["ref"])):
+        if item["severity"] in ("critical", "major") and item["ref"] not in shown:
+            shown.add(item["ref"])
+            area = AREAS.get(item["role"], item["role"])
+            blocking.append(f"| {item['severity']} | `{cell(item['ref'])}` | {cell(item['claim'])} "
+                            f"| [{area}]({area}.md) |")
+    cover = ["| Instance | Model | Paths | Dimensions |", "| --- | --- | --- | --- |"]
+    cover += [f"| `{n}` | {cell(m) or '-'} | {cell(', '.join(map(str, p)))} | {cell(', '.join(map(str, d)))} |"
+              for n, m, p, d in coverage]
+    meta = {"schema": "sdlc-review/3", "run": rnd.run["id"], "round": rnd.number,
+            "baseline": rnd.baseline, "generated": now()}
+    body = ["", "# Review", "", "## Summary", "", SUMMARY_PLACEHOLDER, "",
+            "## Findings by area", ""] + counts + [
+            "", "## Critical and major", ""] + (blocking if len(blocking) > 2 else ["None."]) + [
+            "", f"Refuted: {len(refuted_items)}, in [refuted.md](refuted.md). "
+            f"Open questions: {len(result['needs_user'])}, in [questions.md](questions.md).",
+            "", "## Coverage", ""] + cover + [""]
+    write_frontmatter(out / "INDEX.md", meta, "\n".join(body))
+    final = rnd.run_dir / "FINAL"
+    if final.exists():
+        shutil.rmtree(final)
+    shutil.copytree(out, final)
+    print(f"written: {relpath(root, out)} ({len(areas)} areas, {len(kept)} findings, "
+          f"{len(refuted_items)} refuted)")
+    print("next: replace the Summary placeholder in INDEX.md, then run lint-prose on it")
+    return 0
+
+
 def cmd_check_report(args: argparse.Namespace) -> int:
     """Validate reports and print every problem found in each."""
     root = find_root(args.root)
@@ -2271,6 +2414,56 @@ def cmd_tmp(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_new_cycle(args: argparse.Namespace) -> int:
+    """Archive a finished piece of work and start the next one in the given mode."""
+    root = find_root(args.root)
+    if args.mode not in MODES:
+        raise Fail(f"mode must be one of {', '.join(MODES)}")
+    st = root / STATE
+    tasks = [t for t in load_tasks(root) if "_error" not in t]
+    busy = [t["id"] for t in tasks if t.get("status") in ACTIVE_STATES | {"clean"}]
+    if busy:
+        raise Fail(f"tasks are in progress: {', '.join(busy)}. Finish or park them first")
+    left = [t["id"] for t in tasks if t.get("status") in ("queued", "blocked")]
+    if left and not args.force:
+        raise Fail(f"unfinished tasks would be archived: {', '.join(left)}. "
+                   "Pass --force to archive them anyway")
+    info = cycle_info(root)
+    archive = st / "archive" / f"{info['cycle']:03d}"
+    if archive.exists():
+        raise Fail(f"{relpath(root, archive)} already exists")
+    archive.mkdir(parents=True)
+    epics = [int(str(e["id"])[1:]) for e in load_epics(root)
+             if re.fullmatch(r"E\d{2}", str(e.get("id")))]
+    committed = any(t.get("status") == "committed" for t in tasks)
+    names = ["BRIEF.md", "review", "HANDOFF.md", "BLOCKED.md", "VERIFY.md", "specs", "pr",
+             "gates"]
+    if committed:
+        names.append("ORIENTATION.md")
+    moved = []
+    for name in names:
+        if (st / name).exists():
+            shutil.move(str(st / name), str(archive / name))
+            moved.append(name)
+    (st / "specs").mkdir()
+    shutil.copyfile(KIT / "templates" / "BRIEF.md", st / "BRIEF.md")
+    config = st / "config.toml"
+    text = config.read_text(encoding="utf-8")
+    text, count = re.subn(r'^mode\s*=\s*"[^"]*"', f'mode = "{args.mode}"', text, count=1,
+                          flags=re.MULTILINE)
+    if not count:
+        text = f'mode = "{args.mode}"\n' + text
+    config.write_text(text, encoding="utf-8")
+    shutil.rmtree(scratch_dir(root), ignore_errors=True)
+    nxt = {"cycle": info["cycle"] + 1, "first_epic": max(epics + [info["first_epic"] - 1]) + 1}
+    (st / "cycle.json").write_text(json.dumps(nxt, indent=2) + "\n", encoding="utf-8")
+    print(f"archived: {relpath(root, archive)} ({', '.join(moved) or 'nothing'})")
+    print(f"cycle: {nxt['cycle']}  mode: {args.mode}  first epic: E{nxt['first_epic']:02d}")
+    if not committed and (st / "ORIENTATION.md").is_file():
+        print("kept ORIENTATION.md: the archived cycle committed no code")
+    return 0
+
+
 def cmd_park(args: argparse.Namespace) -> int:
     """Set a task's uncommitted work aside, mark it blocked, and print how to restore it."""
     root = find_root(args.root)
@@ -2421,6 +2614,8 @@ def main() -> int:
     add("gates", cmd_gates, "run gate commands on the baseline and write VERIFY.md")
     p = add("check-report", cmd_check_report, "validate reports")
     p.add_argument("reports", nargs="+")
+    p = add("review-report", cmd_review_report, "render a completed review into .sdlc/review/")
+    p.add_argument("round")
     p = add("reconcile", cmd_reconcile, "compute a round's verdict and write RECONCILED.md")
     p.add_argument("round")
     p = add("set", cmd_set, "set frontmatter keys in a task, epic, or draft")
@@ -2432,6 +2627,9 @@ def main() -> int:
     p.add_argument("task")
     p = add("lint-prose", cmd_lint_prose, "check Markdown files against the writing rules")
     p.add_argument("files", nargs="+")
+    p = add("new-cycle", cmd_new_cycle, "archive finished work and start the next piece")
+    p.add_argument("--mode", required=True, help=f"one of {', '.join(MODES)}")
+    p.add_argument("--force", action="store_true", help="archive unfinished tasks too")
     p = add("tmp", cmd_tmp, "print a fresh scratch directory under .sdlc/tmp")
     p.add_argument("name", nargs="?", help="short prefix for the directory")
     p.add_argument("--clean", action="store_true", help="remove every scratch directory")

@@ -343,25 +343,12 @@ Every structural claim cites `path:line` from a confirmed finding. Journeys
 are step chains with a citation at each hop. Commands are copied exactly
 from confirmed `toolsmith` findings.
 
-## .sdlc/REVIEW.md
+## .sdlc/review/
 
-```markdown
----
-schema: sdlc-review/2
-run: R0001-<slug>
----
-
-# Review
-
-## Scope
-## Confirmed findings
-## Refuted findings
-## Open questions
-## Coverage
-```
-
-Confirmed findings are grouped by severity with key, `path:line`, impact,
-and fix. Write no praise.
+`sdlc review-report` writes the whole directory from a completed review
+round. The orchestrator writes only the Summary section of `INDEX.md`:
+three to six sentences on the overall state, the riskiest areas, and what
+to fix first. Write no praise.
 
 ## .sdlc/HANDOFF.md
 
