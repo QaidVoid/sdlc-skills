@@ -19,8 +19,10 @@ Follow `$KIT/references/loop.md` for every round.
 
 ## 1. Start
 
-1. Read `.sdlc/config.toml`, the task file, its story, the relevant modules
-   in `.sdlc/ORIENTATION.md`, and `$KIT/references/{loop,schema,roles,gates}.md`.
+1. Read `.sdlc/config.toml`, the task file, its story,
+   `.sdlc/orientation/INDEX.md` with the module files the task touches, and
+   `$KIT/references/{loop,schema,roles,gates}.md`. Builder and critic
+   packets carry the same module files, not the whole map.
 2. If the task is already active, resume from its latest round instead of
    starting over. If status sent you through `sdlc-gates` while the task was
    active, its reports carry a stale config. Run
@@ -33,7 +35,8 @@ Follow `$KIT/references/loop.md` for every round.
 4. Run `$SDLC new-run T --task <task id>`.
 
 In rewrite mode, the test author and builder packets add
-`$KIT/references/migration.md` and `specs/MIGRATION.md`. For a task with
+`$KIT/references/migration.md`, `specs/migration/INDEX.md`, and the
+inventory files that hold the task's `ports`. For a task with
 `ports`, the test author records parity fixtures by running the original,
 and the `parity` critic reviews the round.
 

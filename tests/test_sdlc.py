@@ -87,14 +87,14 @@ class Project:
         self.sdlc("init")
         config = TEMPLATE.read_text()
         for old, new in (('build = []', 'build = "true"'),
-                         ('test = []', "test = \"sh -c 'test ! -f FAIL'\""),
+                         ('test = []', "test = \"sh -c 'test ! -f .sdlc/FAIL && test ! -f FAIL'\""),
                          ('verify = []', 'verify = "true"'),
                          ('test_focused = ""', 'test_focused = "grep -q {filter} src/lib.py"'),
                          ('add_prefixes = [', 'add_prefixes = ["true add", ')):
             config = config.replace(old, new)
         (self.root / ".sdlc/config.toml").write_text(config)
         self.write(".sdlc/BRIEF.md", "---\nschema: sdlc-brief/2\n---\n\n# Need\n\nA feature.\n")
-        self.write(".sdlc/ORIENTATION.md", "# Orientation\n")
+        self.write(".sdlc/orientation/INDEX.md", "# Orientation\n")
 
     def close(self) -> None:
         self.tmp.cleanup()
@@ -142,7 +142,9 @@ class Project:
         data = {"schema": "sdlc-report/2", "run": round_dir.parent.name,
                 "round": int(round_dir.name.split("-")[1]), "kind": kind, "role": role,
                 "status": status, "config_sha": self.config_sha(), "notes": "done"}
-        manifest = round_dir / "baseline.sha256"
+        manifest = round_dir / "snapshot.json"
+        if not manifest.is_file():
+            manifest = round_dir / "baseline.sha256"
         if manifest.is_file():
             data["baseline"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
         if kind == "builder":
@@ -284,9 +286,9 @@ class JjFlow(unittest.TestCase):
         p = self.p
         rnd = p.build_round_one(buggy=True)
         p.sdlc("snapshot", str(rnd))
-        p.write("FAIL", "")
+        p.write(".sdlc/FAIL", "")
         p.sdlc("run", str(rnd / "checks"), "test", code=1)
-        (p.root / "FAIL").unlink()
+        (p.root / ".sdlc/FAIL").unlink()
         receipt = f".sdlc/runs/{rnd.parent.name}/round-01/checks/test-1.receipt.json"
         path = p.clean_critic(rnd, "tests", checks=[receipt])
         self.assertIn("is CLEAN but", p.sdlc("check-report", str(path), code=1))
@@ -339,7 +341,7 @@ class JjFlow(unittest.TestCase):
 
         out = p.sdlc("new-round", str(rnd.parent))
         rnd2 = p.root / p.field(out, "round")
-        p.write("FAIL", "")
+        p.write(".sdlc/FAIL", "")
         p.report(rnd2, "builder", "builder", "COMPLETE",
                  responses=[{"key": "correctness#F001", "action": "fixed", "note": "n"}])
         p.write("src/lib.py", "def base():\n    return 0\n\n\ndef feature_x(items=(1,)):\n    return 1\n")
@@ -376,7 +378,7 @@ class JjFlow(unittest.TestCase):
         p.report(rnd, "builder", "builder", "COMPLETE", changed=["src/lib.py"],
                  test_disputes=[{"path": "tests/feature.txt", "reason": "contradicts AC-01"}])
         p.sdlc("snapshot", str(rnd))
-        p.write("FAIL", "")
+        p.write(".sdlc/FAIL", "")
         p.sdlc("run", str(rnd / "checks"), "test", code=1)
         out = p.sdlc("reconcile", str(rnd))
         self.assertEqual(p.field(out, "verdict"), "ARBITRATE")
@@ -393,7 +395,7 @@ class JjFlow(unittest.TestCase):
         config.write_text(config.read_text().replace("rounds_max = 3", "rounds_max = 1"))
         rnd = p.build_round_one(buggy=False)
         p.sdlc("snapshot", str(rnd))
-        p.write("FAIL", "")
+        p.write(".sdlc/FAIL", "")
         p.sdlc("run", str(rnd / "checks"), "test", code=1)
         self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "BLOCKED")
         self.assertIn("follows REWORK only", p.sdlc("new-round", str(rnd.parent), code=2))
@@ -548,7 +550,7 @@ class Regressions(unittest.TestCase):
         p.report(rnd2, "builder", "builder", "COMPLETE",
                  responses=[{"key": "correctness#F001", "action": "fixed", "note": "n"}])
         p.sdlc("snapshot", str(rnd2))
-        p.write("FAIL", "")
+        p.write(".sdlc/FAIL", "")
         p.sdlc("run", str(rnd2 / "checks"), "test", code=1)
         out = p.sdlc("reconcile", str(rnd2))
         self.assertIn("correctness#F001", p.field(out, "open"))
@@ -696,6 +698,67 @@ class Engineering(unittest.TestCase):
         self.assertEqual(p.field(p.sdlc("status"), "phase"), "brief")
 
 
+class Snapshots(unittest.TestCase):
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_snapshot_hashes_only_changes_and_vouches_for_the_rest(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        snap = json.loads((rnd / "snapshot.json").read_text())
+        self.assertEqual(sorted(snap["files"]), ["src/lib.py", "tests/feature.txt"])
+        self.assertEqual(snap["changed"], ["src/lib.py", "tests/feature.txt"])
+        cover = {"paths": ["."], "dimensions": ["d"]}
+
+        def cite(ref: str, quote: str) -> str:
+            path = p.report(rnd, "correctness", "critic", "FINDINGS", coverage=cover,
+                            findings=[{"id": "F001", "severity": "minor", "claim": "c",
+                                       "ref": ref, "quote": quote, "impact": "i", "fix": "f"}])
+            return p.sdlc("check-report", str(path), code=None)
+
+        self.assertIn("PASS", cite("README.md:1", "project"))
+        self.assertIn("PASS", cite("src/lib.py:6", "return items[len(items)]"))
+        p.write(".sdlc/notes.md", "scratch\n")
+        self.assertIn("not in the round snapshot", cite(".sdlc/notes.md:1", "scratch"))
+        p.sh("jj", "describe", "-m", "chore: move the base")
+        p.sh("jj", "new")
+        self.assertIn("base revision moved", cite("README.md:1", "project"))
+
+
+class Legacy(unittest.TestCase):
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_rounds_and_maps_from_older_versions_keep_working(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        (rnd / "snapshot.json").unlink()
+        rows = []
+        for name in ("README.md", "src/lib.py", "tests/feature.txt"):
+            data = (p.root / name).read_bytes()
+            rows.append(f"{hashlib.sha256(data).hexdigest()}\t{len(data.decode().splitlines())}\t{name}")
+        (rnd / "baseline.sha256").write_text("\n".join(rows) + "\n")
+        path = p.report(rnd, "correctness", "critic", "FINDINGS", coverage={"paths": ["."], "dimensions": ["d"]},
+                        findings=[{"id": "F001", "severity": "minor", "claim": "c", "ref": "README.md:1",
+                                   "quote": "project", "impact": "i", "fix": "f"}])
+        self.assertIn("PASS", p.sdlc("check-report", str(path)))
+        p.sdlc("run", str(rnd / "checks"), "build")
+        index = p.root / ".sdlc/orientation/INDEX.md"
+        index.rename(p.root / ".sdlc/ORIENTATION.md")
+        index.parent.rmdir()
+        out = p.sdlc("status")
+        self.assertNotEqual(p.field(out, "phase"), "orient")
+        self.assertIn("move .sdlc/ORIENTATION.md to .sdlc/orientation/INDEX.md", out)
+
+
 class Scratch(unittest.TestCase):
     def setUp(self) -> None:
         self.p = Project("jj")
@@ -746,9 +809,9 @@ class ReviewMode(unittest.TestCase):
                              for line in text.splitlines())
         config.write_text(text + "\n")
         shutil.copyfile(TEMPLATE.parent / "BRIEF.md", p.root / ".sdlc/BRIEF.md")
-        (p.root / ".sdlc/ORIENTATION.md").unlink()
+        (p.root / ".sdlc/orientation/INDEX.md").unlink()
         self.assertEqual(p.field(p.sdlc("status"), "phase"), "orient")
-        p.write(".sdlc/ORIENTATION.md", "# Orientation\n")
+        p.write(".sdlc/orientation/INDEX.md", "# Orientation\n")
         self.assertEqual(p.field(p.sdlc("status"), "phase"), "review")
         p.write(".sdlc/review/INDEX.md", "# Review\n\nAll good.\n")
         out = p.sdlc("status")
@@ -817,6 +880,21 @@ class ReviewReport(unittest.TestCase):
         (review / "INDEX.md").write_text(index.replace(
             index.split("## Summary\n\n")[1].split("\n")[0], "One critical defect in `base`."))
         self.assertEqual(p.field(p.sdlc("status"), "phase"), "done")
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('mode = "review"', 'mode = "audit"'))
+        p.spec()
+        out = p.sdlc("status")
+        self.assertIn("review finding bugcatcher#F001 has no owner", out)
+        self.assertIn("review finding sentinel#F001 has no owner", out)
+        self.assertNotIn("F003", out)
+        story = p.root / ".sdlc/specs/E01-core/STORY-01-feature.md"
+        story.write_text(story.read_text().replace(
+            "epic: E01\n", "epic: E01\nsource_findings: [sentinel#F001, atlas#F009]\n"))
+        p.write(".sdlc/specs/CHANGES/C0001-defer.md", "# C0001 Defer\n\n## Rejected or deferred\n\n"
+                "- bugcatcher#F001: the same defect as sentinel#F001.\n")
+        out = p.sdlc("status")
+        self.assertNotIn("has no owner", out)
+        self.assertIn("unknown finding atlas#F009", out)
 
 
 class Research(unittest.TestCase):
@@ -984,10 +1062,15 @@ class Cycles(unittest.TestCase):
         p.sdlc("set", "E01-T01", "status=committed")
         p.sdlc("set", "E01", "status=done")
         p.write(".sdlc/review/INDEX.md", "# Review\n\nAll good.\n")
+        p.write(".sdlc/FOLLOWUPS.md", "# Follow-ups\n- [ ] open item\n- [x] E01-T02 fixed item\n"
+                "- [-] dropped: not worth it\n")
         out = p.sdlc("new-cycle", "--mode", "audit")
+        self.assertIn("moved 2 closed follow-ups", out)
+        self.assertEqual((p.root / ".sdlc/FOLLOWUPS.md").read_text(), "# Follow-ups\n- [ ] open item\n")
+        self.assertIn("fixed item", (p.root / ".sdlc/archive/001/FOLLOWUPS.md").read_text())
         self.assertIn("first epic: E02", out)
         archive = p.root / ".sdlc/archive/001"
-        for name in ("BRIEF.md", "review", "specs", "ORIENTATION.md"):
+        for name in ("BRIEF.md", "review", "specs", "orientation"):
             self.assertTrue((archive / name).exists(), name)
         self.assertTrue((p.root / ".sdlc/runs").is_dir())
         self.assertIn('mode = "audit"', (p.root / ".sdlc/config.toml").read_text())
@@ -995,7 +1078,7 @@ class Cycles(unittest.TestCase):
         self.assertEqual(p.field(out, "phase"), "brief")
         self.assertIn("cycle: 2", out)
         p.write(".sdlc/BRIEF.md", "---\nschema: sdlc-brief/2\n---\n\n# Need\n\nNext feature.\n")
-        p.write(".sdlc/ORIENTATION.md", "# Orientation\n")
+        p.write(".sdlc/orientation/INDEX.md", "# Orientation\n")
         p.write(".sdlc/review/INDEX.md", "# Review\n\nAll good.\n")
         p.spec()
         self.assertIn("earlier cycles used this id", p.sdlc("status"))
@@ -1003,7 +1086,7 @@ class Cycles(unittest.TestCase):
     def test_review_only_cycle_keeps_the_map(self) -> None:
         p = self.p
         out = p.sdlc("new-cycle", "--mode", "build")
-        self.assertIn("kept ORIENTATION.md", out)
+        self.assertIn("kept orientation/", out)
         self.assertIn("first epic: E01", out)
 
 
@@ -1024,14 +1107,6 @@ Replace at once. The original lives in `legacy/`.
 | --- | --- |
 | Go interfaces | traits |
 
-## Inventory
-
-| ID | Item | Kind | Fate | Note |
-| --- | --- | --- | --- | --- |
-| INV-001 | `feature_x` returns 1 | function | port | |
-| INV-002 | `--legacy` flag | flag | drop | |
-| INV-003 | config file | file | replace | TOML instead of INI. |
-
 ## Parity
 
 Fixtures recorded by running the original.
@@ -1039,6 +1114,15 @@ Fixtures recorded by running the original.
 ## Cutover
 
 Delete `legacy/` in the last epic.
+"""
+
+    INVENTORY = """# CLI
+
+| ID | Item | Kind | Fate | Note |
+| --- | --- | --- | --- | --- |
+| INV-001 | `feature_x` returns 1 | function | port | |
+| INV-002 | `--legacy` flag | flag | drop | |
+| INV-003 | config file | file | replace | TOML instead of INI. |
 """
 
     def setUp(self) -> None:
@@ -1049,24 +1133,28 @@ Delete `legacy/` in the last epic.
     def tearDown(self) -> None:
         self.p.close()
 
+    def plan(self, inventory: str) -> None:
+        self.p.write(".sdlc/specs/migration/INDEX.md", self.PLAN)
+        self.p.write(".sdlc/specs/migration/inventory/cli.md", inventory)
+
     def test_inventory_must_be_owned_and_parity_reviews_ports(self) -> None:
         p = self.p
         p.spec(TASK.replace("depends_on: []", "depends_on: []\nports: [INV-001, INV-009]"))
         out = p.sdlc("status")
-        self.assertIn("MIGRATION.md is required", out)
-        p.write(".sdlc/specs/MIGRATION.md", self.PLAN)
+        self.assertIn("migration/INDEX.md is required", out)
+        self.plan(self.INVENTORY)
         out = p.sdlc("status")
         self.assertIn("INV-002 is drop and needs a note", out)
         self.assertIn("INV-003 is replace but no task ports it", out)
         self.assertIn("ports names unknown inventory id INV-009", out)
-        p.write(".sdlc/specs/MIGRATION.md", self.PLAN.replace("| drop | |", "| drop | Unused since 2019. |"))
+        self.plan(self.INVENTORY.replace("| drop | |", "| drop | Unused since 2019. |"))
         task = p.root / ".sdlc/specs/E01-core/TASK-01-feature.md"
         task.write_text(task.read_text().replace("ports: [INV-001, INV-009]", "ports: [INV-001, INV-003]")
                         .replace("test_first: true", "test_first: false"))
         self.assertIn("ports behavior needs test_first: true", p.sdlc("status"))
         task.write_text(task.read_text().replace("test_first: false", "test_first: true"))
         out = p.sdlc("status")
-        self.assertNotIn("MIGRATION.md", out)
+        self.assertNotIn("migration/", out)
         self.assertNotIn("ports", out)
         p.sdlc("set", "E01", "status=clean")
         p.sdlc("gates")
@@ -1075,6 +1163,18 @@ Delete `legacy/` in the last epic.
         roles = p.field(p.sdlc("snapshot", str(rnd)), "roles").split()
         self.assertIn("parity", roles)
         self.assertIn("perf", roles)
+
+    def test_inventory_spans_files_without_duplicate_ids(self) -> None:
+        p = self.p
+        p.spec(TASK.replace("depends_on: []", "depends_on: []\nports: [INV-001, INV-003]"))
+        self.plan(self.INVENTORY.replace("| drop | |", "| drop | Unused since 2019. |"))
+        p.write(".sdlc/specs/migration/inventory/api.md",
+                "# API\n\n| ID | Item | Kind | Fate | Note |\n| --- | --- | --- | --- | --- |\n"
+                "| INV-001 | `base` | function | drop | Replaced by `feature_x`. |\n"
+                "| INV-004 | `--json` | flag | port | |\n")
+        out = p.sdlc("status")
+        self.assertIn("inventory id used twice: INV-001", out)
+        self.assertIn("inventory/api.md: INV-004 is port but no task ports it", out)
 
     def test_inventory_ids_never_reach_commits(self) -> None:
         self.p.spec(TASK.replace("feat(core): add feature function", "feat(core): port INV-001 behavior"))

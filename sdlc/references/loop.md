@@ -29,9 +29,12 @@ A fix loop changes the subject until no confirmed finding with a severity in
    `$SDLC new-round <run>` opens the next round after REWORK.
 2. In a fix loop, make the change first. A builder writes code, or you edit
    spec files.
-3. `$SDLC snapshot <round>` writes `baseline.sha256`, `subject.txt`,
-   `roles.txt`, `assign.json`, and for task and close runs `diff.patch`. It
-   prints the baseline sha, each role instance with its model and verifier
+3. `$SDLC snapshot <round>` writes `snapshot.json`, `subject.txt`,
+   `roles.txt`, `assign.json`, and for task and close runs `diff.patch`.
+   `snapshot.json` holds the base revision, the working-copy changes, and
+   hashes of the changed files. Unchanged tracked files are checked against
+   the base revision instead, so a snapshot stays small in a large
+   repository. The command prints the baseline sha, each role instance with its model and verifier
    model, and the arbiter model. The subject is frozen from here.
    Any further edit belongs to the next round.
 4. In task and close runs, run the gates into `<round>/checks` with

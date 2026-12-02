@@ -5,7 +5,7 @@ language, such as Go to Rust, or a new framework or library, such as GPUI to
 egui. A rewrite has three risks a feature does not: behavior that drifts
 from the original, features that disappear without anyone deciding to drop
 them, and code that keeps the old language's habits. The plan in
-`specs/MIGRATION.md` and the `parity` critic address all three.
+`specs/migration/` and the `parity` critic address all three.
 
 Rewrite mode also requires the performance plan in `specs/PERF.md`. The
 original is the reference to beat.
@@ -55,7 +55,11 @@ Examples:
 List every behavior a user or caller can observe in the original, one row
 each: commands, flags, endpoints, config keys, environment variables, file
 formats, exit codes, error messages, screens, and integrations. Give each
-row an id, `INV-001` onward, and a fate:
+row an id, `INV-001` onward, and a fate. Split the inventory into one file
+per area under `specs/migration/inventory/`, such as one per tool, library,
+or screen group. A large original can have thousands of rows. Separate files
+let one agent per area write them in parallel, and let each porting task
+load only its area. Ids stay unique across all files.
 
 - `port`: the same behavior in the new system.
 - `replace`: different behavior on purpose. The note says what and why.

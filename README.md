@@ -61,7 +61,7 @@ action.
 | Skill | Purpose | Output |
 | --- | --- | --- |
 | `sdlc` | Entry point. Initializes, resumes, sequences phases. | `.sdlc/HANDOFF.md` |
-| `sdlc-orient` | Cited repository map from verified scout claims. | `.sdlc/ORIENTATION.md` |
+| `sdlc-orient` | Cited repository map from verified scout claims. | `.sdlc/orientation/` |
 | `sdlc-review` | Deep review in audit mode or on request. | `.sdlc/review/` |
 | `sdlc-research` | Evidence, spikes, options, and a roadmap for a big decision. | `.sdlc/research/` |
 | `sdlc-spec` | Epics, stories, and tasks with scope, interface, risk, and dependencies. | `.sdlc/specs/` |

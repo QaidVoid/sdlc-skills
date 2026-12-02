@@ -97,11 +97,11 @@ task set, so output paths never overlap.
 | Role | Dimensions |
 | --- | --- |
 | `epic-architect` | Epic outcome, boundaries, story decomposition. |
-| `storyteller` | One user-observable behavior, testable acceptance criteria, finding links. |
+| `storyteller` | One user-observable behavior, testable acceptance criteria, and the review findings it resolves in `source_findings`. |
 | `task-splitter` | Independently committable tasks with scope, tests in scope, interface, risk, test_first, and depends_on. |
-| `trace-linker` | `specs/INDEX.md`, and an owner for every source finding and acceptance id. |
+| `trace-linker` | `specs/INDEX.md` with the epics table, and an owner for every acceptance item in the brief. |
 | `docs-architect` | `specs/DOCS.md` for a documentation site: the identity, palette, typography, logo, signature component, site map, and example verification, following `docs-site.md`. |
-| `migration-architect` | `specs/MIGRATION.md` in rewrite mode: the strategy, the translation map, the inventory of every observable behavior with its fate, the parity approach, and the cutover, following `migration.md`. |
+| `migration-architect` | `specs/migration/` in rewrite mode: the strategy, the translation map, the inventory of every observable behavior with its fate, the parity approach, and the cutover, following `migration.md`. |
 | `perf-architect` | `specs/PERF.md`: workloads, measured reference numbers, stretch targets, the designs considered with estimates, the chosen design, and the floor estimate. |
 
 ## Spec critics

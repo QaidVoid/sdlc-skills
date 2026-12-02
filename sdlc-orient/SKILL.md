@@ -4,7 +4,7 @@ description: >
   Build one shared, cited map of a repository before review or spec work.
   Runs named scouts for layout, data flow, tooling, and risk surfaces in
   parallel, verifies every claim with independent verifiers, and writes
-  .sdlc/ORIENTATION.md. Use at the start of a project or when the map is
+  .sdlc/orientation/. Use at the start of a project or when the map is
   missing or wrong.
 ---
 
@@ -49,16 +49,21 @@ refuted, or ruled on by the arbiter.
 
 ## 4. Write the map
 
-Write `.sdlc/ORIENTATION.md` from `$KIT/references/templates.md` using only
-results the reconcile marked confirmed. Where two scouts disagree, the
-verifier or arbiter ruling decides. Put toolsmith's commands in the Commands
-section exactly as quoted, mapped to the `[commands]` keys they would fill.
-List refuted claims nowhere. List open questions in their own section.
+Write `.sdlc/orientation/` from `$KIT/references/templates.md` using only
+results the reconcile marked confirmed: `INDEX.md`, `journeys.md`,
+`risks.md`, and one file under `modules/` per major module. Where two scouts
+disagree, the verifier or arbiter ruling decides. Put toolsmith's commands
+in the Commands section of `INDEX.md` exactly as quoted, mapped to the
+`[commands]` keys they would fill. List refuted claims nowhere. List open
+questions in their own section.
 
-Run `$SDLC lint-prose .sdlc/ORIENTATION.md` and fix every problem.
+On a large tree, write the module files in parallel, one agent per module
+on the `author` model, each with the confirmed claims for its paths.
+
+Run `$SDLC lint-prose` on every file you wrote and fix every problem.
 
 Refresh the map when the user asks or when a later phase finds it wrong.
-Start a new `O` run and replace the file.
+Start a new `O` run and replace the directory.
 
 Update `.sdlc/HANDOFF.md`, then return to the skill that invoked this one,
 or to `sdlc`.

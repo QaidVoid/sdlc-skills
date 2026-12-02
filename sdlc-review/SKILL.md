@@ -26,7 +26,8 @@ also asks for fixes.
 ## 1. Scope
 
 1. Read `.sdlc/config.toml`, `.sdlc/BRIEF.md` when it is filled in,
-   `.sdlc/ORIENTATION.md`, and `$KIT/references/{loop,schema,roles,gates}.md`.
+   `.sdlc/orientation/INDEX.md` with the module files for the target, and
+   `$KIT/references/{loop,schema,roles,gates}.md`.
    If the orientation is missing, run `sdlc-orient` first and come back.
 2. Pick the target: the whole repository, the paths the user named, or the
    changes since a revision. When the target is too large for one agent to

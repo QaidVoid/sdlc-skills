@@ -169,7 +169,7 @@ correctness, performance, or clarity reports it as a finding.
 - Prefer the standard library and code already in the project over a new
   dependency.
 - In a rewrite, port the meaning, never the syntax. Follow the translation
-  map in `specs/MIGRATION.md`, and write the target's idioms.
+  map in `specs/migration/INDEX.md`, and write the target's idioms.
 
 ### Performance ambition
 

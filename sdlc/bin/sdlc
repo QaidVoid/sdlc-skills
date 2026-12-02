@@ -74,7 +74,7 @@ REF = re.compile(r"^(?P<path>.+?):(?P<a>\d+)(?:-(?P<b>\d+))?$")
 PLACEHOLDER = re.compile(r"^\s*(?:[-*]\s+)?<[^<>]+>\s*$", re.MULTILINE)
 DOCS_SECTIONS = ("Identity", "Palette", "Typography", "Logo", "Signature component", "Site map",
                  "Verification")
-MIGRATION_SECTIONS = ("Strategy", "Translation map", "Inventory", "Parity", "Cutover")
+MIGRATION_SECTIONS = ("Strategy", "Translation map", "Parity", "Cutover")
 FATES = ("port", "replace", "drop")
 PERF_SECTIONS = ("Workloads", "Reference", "Targets", "Designs considered", "Chosen design", "Floor")
 DEP_META = re.compile(r"[;&|<>`$\n\\]")
@@ -638,31 +638,36 @@ def plan_problems(root: Path, name: str, sections: tuple[str, ...], reason: str)
     return problems
 
 
-def inventory_rows(root: Path) -> dict[str, dict[str, str]]:
-    """Parse the Inventory table of specs/MIGRATION.md into rows keyed by id."""
-    path = specs_dir(root) / "MIGRATION.md"
-    if not path.is_file():
-        return {}
-    header: list[str] = []
+def inventory_rows(root: Path) -> tuple[dict[str, dict[str, str]], list[str]]:
+    """Parse every table in specs/migration/inventory/ into rows keyed by id, plus duplicates."""
     rows: dict[str, dict[str, str]] = {}
-    for line in md_section(path.read_text(encoding="utf-8"), "Inventory") or []:
-        if not line.strip().startswith("|") or re.fullmatch(r"\|[\s|:-]*\|", line.strip()):
-            continue
-        cells = [c.strip().strip("`") for c in line.strip().strip("|").split("|")]
-        if not header:
-            header = [c.lower() for c in cells]
-            continue
-        row = dict(zip(header, cells))
-        rows.setdefault(row.get("id", ""), row)
-    return rows
+    duplicates = []
+    for path in sorted((specs_dir(root) / "migration" / "inventory").glob("*.md")):
+        header: list[str] = []
+        for line in markdown_body(path).splitlines():
+            if not line.strip().startswith("|"):
+                header = []
+                continue
+            if re.fullmatch(r"\|[\s|:-]*\|", line.strip()):
+                continue
+            cells = [c.strip().strip("`") for c in line.strip().strip("|").split("|")]
+            if not header:
+                header = [c.lower() for c in cells]
+                continue
+            row = dict(zip(header, cells), file=relpath(root, path))
+            item = row.get("id", "")
+            if item in rows:
+                duplicates.append(f"{item} in {rows[item]['file']} and {row['file']}")
+            rows.setdefault(item, row)
+    return rows, duplicates
 
 
 def migration_problems(root: Path, tasks: list[dict]) -> list[str]:
-    label = f"{STATE}/specs/MIGRATION.md"
-    problems = plan_problems(root, "MIGRATION.md", MIGRATION_SECTIONS, "rewrite mode")
-    rows = inventory_rows(root)
-    if (specs_dir(root) / "MIGRATION.md").is_file() and not rows:
-        problems.append(f"{label}: the Inventory table has no rows")
+    problems = plan_problems(root, "migration/INDEX.md", MIGRATION_SECTIONS, "rewrite mode")
+    rows, duplicates = inventory_rows(root)
+    problems.extend(f"inventory id used twice: {d}" for d in duplicates)
+    if (specs_dir(root) / "migration" / "INDEX.md").is_file() and not rows:
+        problems.append(f"{STATE}/specs/migration/inventory/ has no inventory rows")
     owned: dict[str, str] = {}
     for task in tasks:
         ports = task.get("ports") or []
@@ -676,6 +681,7 @@ def migration_problems(root: Path, tasks: list[dict]) -> list[str]:
                 problems.append(f"{task.get('id')}: ports names unknown inventory id {item}")
             owned[str(item)] = str(task.get("id"))
     for item, row in rows.items():
+        label = row["file"]
         if not re.fullmatch(r"INV-\d{3,}", item):
             problems.append(f"{label}: inventory id {item!r} must look like INV-001")
             continue
@@ -689,6 +695,39 @@ def migration_problems(root: Path, tasks: list[dict]) -> list[str]:
             problems.append(f"{label}: {item} is {fate} but no task ports it")
         if fate == "drop" and item in owned:
             problems.append(f"{label}: {item} is dropped but {owned[item]} ports it")
+    return problems
+
+
+def finding_owner_problems(root: Path, cfg: dict) -> list[str]:
+    """In audit mode, every confirmed blocking review finding needs a story or a deferral."""
+    index = root / STATE / "review" / "INDEX.md"
+    if not index.is_file():
+        return []
+    try:
+        meta = read_frontmatter(index)
+        reconciled = (runs_dir(root) / str(meta["run"]) / f"round-{int(meta['round']):02d}"
+                      / "RECONCILED.md")
+    except (Fail, KeyError, TypeError, ValueError):
+        return [f"{relpath(root, index)} was not written by `sdlc review-report`, so findings "
+                "cannot be traced. Regenerate it"]
+    if not reconciled.is_file():
+        return [f"{relpath(root, index)}: its round has no RECONCILED.md, so findings cannot be traced"]
+    results = read_frontmatter(reconciled).get("results") or []
+    known = {r["key"] for r in results}
+    needed = {r["key"] for r in results
+              if r.get("state") == "confirmed" and r.get("severity") in block_on(cfg)}
+    problems, owned = [], set()
+    for story in sorted(specs_dir(root).glob("E[0-9][0-9]-*/STORY-[0-9][0-9]-*.md")):
+        for key in read_frontmatter(story).get("source_findings") or []:
+            owned.add(str(key))
+            if str(key) not in known:
+                problems.append(f"{relpath(root, story)}: source_findings names unknown finding {key}")
+    changes = "\n".join(p.read_text(encoding="utf-8")
+                        for p in sorted((specs_dir(root) / "CHANGES").glob("*.md")))
+    for key in sorted(needed - owned):
+        if key not in changes:
+            problems.append(f"review finding {key} has no owner. Add it to a story's "
+                            "source_findings, or defer it with a reason in a change record")
     return problems
 
 
@@ -764,14 +803,16 @@ def lint_specs(root: Path, cfg: dict) -> list[str]:
                                       "rewrite mode or brief performance targets"))
     if cfg.get("mode") == "rewrite":
         problems.extend(migration_problems(root, [t for t in tasks if "_error" not in t]))
+    if cfg.get("mode") == "audit":
+        problems.extend(finding_owner_problems(root, cfg))
     if section(cfg, "docs").get("site", "none") == "vitepress":
         problems.extend(plan_problems(root, "DOCS.md", DOCS_SECTIONS,
                                       '[docs] site is "vitepress"'))
         if not any(t.get("area") == "docs" for t in tasks):
             problems.append('[docs] site is "vitepress" but no task has area: docs')
     spec_files = (sorted(specs_dir(root).glob("E[0-9][0-9]-*/*.md"))
-                  + [specs_dir(root) / n for n in ("INDEX.md", "PERF.md", "DOCS.md",
-                                                   "MIGRATION.md")])
+                  + sorted((specs_dir(root) / "migration").rglob("*.md"))
+                  + [specs_dir(root) / n for n in ("INDEX.md", "PERF.md", "DOCS.md")])
     for path in spec_files:
         if path.is_file() and not path.name.endswith(".VERIFICATION.md"):
             problems.extend(prose_problems(markdown_body(path), None, relpath(root, path)))
@@ -871,10 +912,9 @@ def dossier_reviewed(root: Path) -> bool:
     reconciled = last / "RECONCILED.md"
     if not reconciled.is_file() or read_frontmatter(reconciled).get("verdict") != "COMPLETE":
         return False
-    manifest = read_manifest(last / "baseline.sha256")
-    subject = lines_of((last / "subject.txt").read_text(encoding="utf-8"))
-    return all((root / s).is_file() and s in manifest and digest_file(root / s)[0] == manifest[s][0]
-               for s in subject)
+    rnd = Round(root, last)
+    return all(s in rnd.files and (root / s).is_file()
+               and digest_file(root / s)[0] == rnd.files[s][0] for s in rnd.subject)
 
 
 def decision_problems(root: Path) -> list[str]:
@@ -934,7 +974,10 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
     if mode != "review" and (not brief.is_file()
                              or PLACEHOLDER.search(brief.read_text(encoding="utf-8"))):
         return "brief", f"{STATE}/BRIEF.md", "write the user's request into the brief", []
-    if not (st / "ORIENTATION.md").is_file():
+    index = st / "orientation" / "INDEX.md"
+    if (st / "ORIENTATION.md").is_file() and not index.is_file():
+        index = st / "ORIENTATION.md"
+    if not index.is_file() or PLACEHOLDER.search(index.read_text(encoding="utf-8")):
         return "orient", None, "invoke sdlc-orient", []
     if mode == "research":
         return research_phase(root)
@@ -944,7 +987,7 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
         return "done", None, f"summarize {STATE}/review/INDEX.md for the user. Change nothing", []
     if not gate_keys(cfg):
         return ("configure", f"{STATE}/config.toml",
-                "fill [commands] from the toolsmith section of ORIENTATION.md and confirm once", [])
+                "fill [commands] from the Commands section of orientation/INDEX.md and confirm once", [])
     if cfg.get("mode", "build") == "audit" and not review_done(root):
         return "review", None, "invoke sdlc-review", []
     if not (specs_dir(root) / "INDEX.md").is_file():
@@ -1074,6 +1117,9 @@ def cmd_status(args: argparse.Namespace) -> int:
             warnings.append(f"[models] {group} takes one model. Only the first is used")
     if vcs == "none":
         warnings.append("no VCS: task, commit, and close phases cannot run")
+    if (root / STATE / "ORIENTATION.md").is_file() and not (root / STATE / "orientation").is_dir():
+        warnings.append(f"move {STATE}/ORIENTATION.md to {STATE}/orientation/INDEX.md, the "
+                        "current layout, and split large module sections into orientation/modules/")
     if phase in ("done", "blocked") and scratch_dir(root).is_dir() and any(scratch_dir(root).iterdir()):
         warnings.append(f"{STATE}/tmp still holds scratch files. Run `sdlc tmp --clean`")
     for line in problems:
@@ -1260,15 +1306,38 @@ def round_roles(root: Path, cfg: dict, run: dict, subject_changes: list[str]) ->
     return roles
 
 
+def write_snapshot(root: Path, vcs: str, out: Path, subject: list[str],
+                   changed: list[str] | None = None) -> str:
+    """Record the base revision, the working-copy changes, and hashes of what the VCS cannot vouch for.
+
+    Unchanged tracked files are checked against the base revision instead of being hashed, so a
+    snapshot stays small and fast in a large repository. Without a VCS every file is hashed.
+    """
+    if vcs == "none":
+        changed, recorded = [], visible_files(root, vcs) + subject
+    else:
+        changed = changed_files(root, vcs) if changed is None else changed
+        recorded = [c for c in changed if (root / c).is_file()]
+        recorded += [s for s in subject if s.startswith(STATE + "/")]
+    files = {}
+    for name in sorted(set(recorded)):
+        if (root / name).is_file():
+            files[name] = list(digest_file(root / name))
+    data = {"schema": "sdlc-snapshot/1", "vcs": vcs, "revision": base_revision(root, vcs),
+            "changed": sorted(changed), "files": files}
+    out.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    return sha256(out.read_bytes())
+
+
 def cmd_snapshot(args: argparse.Namespace) -> int:
-    """Freeze a round: baseline.sha256, subject.txt, roles.txt, and diff.patch."""
+    """Freeze a round: snapshot.json, subject.txt, roles.txt, assign.json, and diff.patch."""
     root = find_root(args.root)
     cfg = load_config(root)
     vcs = detect_vcs(root)
     round_dir = find_round_dir(Path(args.round))
     run = load_run(round_dir.parent)
-    baseline = round_dir / "baseline.sha256"
-    if baseline.exists():
+    snapshot = round_dir / "snapshot.json"
+    if snapshot.exists():
         raise Fail(f"{relpath(root, round_dir)} is already snapshotted. Start a new round")
     kind = run["kind"]
     changes: list[str] = []
@@ -1283,16 +1352,13 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
         subject = list(run.get("subject") or [])
     roles = round_roles(root, cfg, run, changes)
     assign = role_instances(cfg, roles)
-    files = visible_files(root, vcs) + subject
-    sha = write_manifest(root, baseline, files)
+    sha = write_snapshot(root, vcs, snapshot, subject, changes if kind == "T" else None)
     (round_dir / "subject.txt").write_text("".join(f"{s}\n" for s in subject), encoding="utf-8")
     (round_dir / "roles.txt").write_text("".join(f"{r}\n" for r in assign), encoding="utf-8")
     (round_dir / "assign.json").write_text(json.dumps(assign, indent=2) + "\n", encoding="utf-8")
     if kind in ("T", "X"):
         patch = diff_patch(root, vcs, run.get("since") if kind == "X" else None)
         (round_dir / "diff.patch").write_text(patch, encoding="utf-8")
-        (round_dir / "changes.txt").write_text("".join(f"{c}\n" for c in changes),
-                                               encoding="utf-8")
     if vcs == "jj":
         track = capture(["jj", "config", "get", "snapshot.auto-track"], root, check=False).strip()
         if track and track != "all()":
@@ -1387,8 +1453,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     root = find_root(args.root)
     cfg = load_config(root)
     out = Path(args.out).resolve()
-    round_dir = out.parent if (out.parent / "baseline.sha256").is_file() else None
-    baseline = sha256((round_dir / "baseline.sha256").read_bytes()) if round_dir else None
+    round_dir = next((out.parent for name in ("snapshot.json", "baseline.sha256")
+                      if (out.parent / name).is_file()), None)
+    baseline = Round(root, round_dir).baseline if round_dir else None
     if args.publish:
         command = str(section(cfg, "pr").get("publish", "")).strip()
         if not command:
@@ -1419,10 +1486,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             commands = [c.replace("{diff}", shlex.quote(str(patch))) for c in commands]
     receipts = run_commands(root, cfg, out, key, commands, max(1, args.repeat), baseline)
     status = 0 if all(r["exit_code"] == 0 for r in receipts) else 1
-    if round_dir and (round_dir / "subject.txt").is_file():
-        manifest = read_manifest(round_dir / "baseline.sha256")
-        touched = [s for s in lines_of((round_dir / "subject.txt").read_text(encoding="utf-8"))
-                   if not (root / s).is_file() or digest_file(root / s)[0] != manifest[s][0]]
+    if round_dir:
+        touched = Round(root, round_dir).drift()
         if touched:
             print(f"error: the command modified reviewed files: {', '.join(touched)}. "
                   "Fold that change into the next builder round")
@@ -1509,9 +1574,19 @@ class Round:
         self.number = round_number(round_dir)
         self.cfg = load_config(root)
         self.config_sha = config_sha(self.cfg)
-        baseline = round_dir / "baseline.sha256"
-        self.baseline = sha256(baseline.read_bytes()) if baseline.is_file() else None
-        self.manifest = read_manifest(baseline) if baseline.is_file() else {}
+        snapshot, legacy = round_dir / "snapshot.json", round_dir / "baseline.sha256"
+        if snapshot.is_file():
+            self.snap = json.loads(snapshot.read_text(encoding="utf-8"))
+        elif legacy.is_file():
+            files = {k: list(v) for k, v in read_manifest(legacy).items()}
+            self.snap = {"vcs": "none", "revision": "none", "changed": [], "files": files}
+            snapshot = legacy
+        else:
+            self.snap = {}
+        self.baseline = sha256(snapshot.read_bytes()) if snapshot.is_file() else None
+        self.files = {k: tuple(v) for k, v in (self.snap.get("files") or {}).items()}
+        self._state: tuple[str, set[str]] | None = None
+        self._tracked: set[str] | None = None
         subject = round_dir / "subject.txt"
         self.subject = lines_of(subject.read_text(encoding="utf-8")) if subject.is_file() else []
         roles = round_dir / "roles.txt"
@@ -1520,18 +1595,70 @@ class Round:
         self.assign = json.loads(assign.read_text(encoding="utf-8")) if assign.is_file() else {}
         previous = self.run_dir / f"round-{self.number - 1:02d}" / "RECONCILED.md"
         self.previous = read_frontmatter(previous) if previous.is_file() else {}
-        self._current: dict[str, tuple[str, list[str]] | None] = {}
+        self._current: dict[str, tuple[str, list[str], bool] | None] = {}
 
-    def current(self, name: str) -> tuple[str, list[str]] | None:
+    def current(self, name: str) -> tuple[str, list[str], bool] | None:
+        """Return the digest, lines, and binary flag of a file as it is now."""
         if name not in self._current:
             path = self.root / name
             if path.is_file():
                 data = path.read_bytes()
-                text = data.decode("utf-8", errors="replace")
-                self._current[name] = (sha256(data), text.splitlines())
+                try:
+                    text, binary = data.decode("utf-8"), False
+                except UnicodeDecodeError:
+                    text, binary = "", True
+                self._current[name] = (sha256(data), text.splitlines(), binary)
             else:
                 self._current[name] = None
         return self._current[name]
+
+    def vcs_state(self) -> tuple[str, set[str]]:
+        if self._state is None:
+            vcs = self.snap.get("vcs", "none")
+            if vcs == "none":
+                self._state = ("none", set())
+            else:
+                changed = set(changed_files(self.root, vcs))
+                self._state = (base_revision(self.root, vcs), changed)
+        return self._state
+
+    def tracked(self, name: str) -> bool:
+        if self._tracked is None:
+            rev, vcs = self.snap["revision"], self.snap["vcs"]
+            if vcs == "jj":
+                out = capture(["jj", "file", "list", "-r", rev, "--ignore-working-copy"], self.root)
+                self._tracked = set(lines_of(out))
+            else:
+                out = capture(["git", "ls-tree", "-r", "--name-only", "-z", rev], self.root)
+                self._tracked = {n for n in out.split("\0") if n}
+        return name in self._tracked
+
+    def unchanged_problem(self, name: str) -> str | None:
+        """Explain why a file the snapshot did not hash cannot be cited, or return None."""
+        if self.snap.get("vcs", "none") == "none" or name.startswith(STATE + "/"):
+            return f"{name} is not in the round snapshot"
+        base, changed = self.vcs_state()
+        if base != self.snap["revision"]:
+            return "the base revision moved after the snapshot. Start a new round"
+        if name in changed or name in self.snap.get("changed", []):
+            return f"{name} changed after the snapshot. Findings must cite the snapshot state"
+        if not self.tracked(name):
+            return f"{name} is not in the round snapshot"
+        return None
+
+    def drift(self) -> list[str]:
+        """List what changed in the tree since the snapshot, or an empty list."""
+        moved = []
+        for name, (digest, _) in self.files.items():
+            current = self.current(name)
+            if current is None or current[0] != digest:
+                moved.append(name)
+        if self.snap.get("vcs", "none") != "none":
+            base, changed = self.vcs_state()
+            if base != self.snap["revision"]:
+                moved.append("(the base revision moved)")
+            moved.extend(changed.symmetric_difference(self.snap.get("changed", [])))
+        return sorted(set(moved))
 
     def instance(self, name: str) -> dict | None:
         if self.assign:
@@ -1569,26 +1696,27 @@ def check_citation(errs: list[str], label: str, ref, quote, rnd: Round) -> None:
         return
     name, start = match["path"], int(match["a"])
     end = int(match["b"] or start)
-    entry = rnd.manifest.get(name)
+    entry = rnd.files.get(name)
     if entry is None:
-        errs.append(f"{label}: {name} is not in the round snapshot")
+        problem = rnd.unchanged_problem(name)
+        if problem:
+            errs.append(f"{label}: {problem}")
+            return
+    current = rnd.current(name)
+    if current is None or (entry is not None and current[0] != entry[0]):
+        errs.append(f"{label}: {name} changed after the snapshot. Findings must cite the "
+                    "snapshot state")
         return
-    digest, count = entry
-    if count < 0:
+    if current[2]:
         errs.append(f"{label}: {name} is binary and cannot be quoted")
         return
-    if not 1 <= start <= end <= count:
-        errs.append(f"{label}: lines {start}-{end} are outside {name} ({count} lines)")
+    lines = current[1]
+    if not 1 <= start <= end <= len(lines):
+        errs.append(f"{label}: lines {start}-{end} are outside {name} ({len(lines)} lines)")
         return
     if end - start > MAX_REF_SPAN:
         errs.append(f"{label}: cite at most {MAX_REF_SPAN + 1} lines")
         return
-    current = rnd.current(name)
-    if current is None or current[0] != digest:
-        errs.append(f"{label}: {name} changed after the snapshot. Findings must cite the "
-                    "snapshot state")
-        return
-    lines = current[1]
     qlines = [line.strip() for line in quote.strip().splitlines() if line.strip()]
     if quote_at(qlines, [line for line in lines[start - 1:end] if line.strip()]):
         return
@@ -2415,15 +2543,12 @@ def cmd_check_commit(args: argparse.Namespace) -> int:
     subject = commit_subject(text)
     problems.extend(subject_problems(subject))
     changes = changed_files(root, vcs)
-    existing = {c for c in changes if (root / c).is_file()}
-    reviewed = set(lines_of((rnd.dir / "changes.txt").read_text(encoding="utf-8"))) \
-        if (rnd.dir / "changes.txt").is_file() else set(rnd.subject)
+    reviewed = set(rnd.snap.get("changed") or [])
     added, dropped = sorted(set(changes) - reviewed), sorted(reviewed - set(changes))
     if added or dropped:
         problems.append("working copy differs from the reviewed snapshot: "
                         f"new {added or '-'}, gone {dropped or '-'}")
-    edited = [s for s in rnd.subject if s in existing and s in rnd.manifest
-              and digest_file(root / s)[0] != rnd.manifest[s][0]]
+    edited = [d for d in rnd.drift() if d not in added and d not in dropped]
     if edited:
         problems.append(f"files changed after the final review: {', '.join(edited)}")
     deps = dependency_receipts(rnd)
@@ -2494,9 +2619,12 @@ def cmd_record_commit(args: argparse.Namespace) -> int:
         files = [n for n in out.split("\0") if n]
     else:
         raise Fail("recording a commit needs jj or git")
-    problems = review_problems(root, vcs, rnd)
+    reconciled = rnd.dir / "RECONCILED.md"
+    problems = []
+    if not reconciled.is_file() or read_frontmatter(reconciled).get("verdict") != "COMPLETE":
+        problems.append(f"{rnd.label(rnd.dir)} is not COMPLETE")
     for name in rnd.subject:
-        if committed_digest(root, vcs, name) != rnd.manifest.get(name, ("", 0))[0]:
+        if committed_digest(root, vcs, name) != rnd.files.get(name, ("", 0))[0]:
             problems.append(f"committed {name} differs from the reviewed snapshot")
     if desc.strip() != subject:
         problems.append(f"commit message {desc.strip()!r} is not the task subject {subject!r}")
@@ -2579,7 +2707,7 @@ def cmd_new_cycle(args: argparse.Namespace) -> int:
     names = ["BRIEF.md", "review", "HANDOFF.md", "BLOCKED.md", "VERIFY.md", "specs", "pr",
              "gates"]
     if committed:
-        names.append("ORIENTATION.md")
+        names += ["orientation", "ORIENTATION.md"]
     if args.mode == "research":
         names.append("research")
     moved = []
@@ -2596,13 +2724,25 @@ def cmd_new_cycle(args: argparse.Namespace) -> int:
     if not count:
         text = f'mode = "{args.mode}"\n' + text
     config.write_text(text, encoding="utf-8")
+    followups = st / "FOLLOWUPS.md"
+    closed: list[str] = []
+    if followups.is_file():
+        lines = followups.read_text(encoding="utf-8").splitlines()
+        closed = [line for line in lines if re.match(r"^- \[[x-]\]", line)]
+        if closed:
+            (archive / "FOLLOWUPS.md").write_text(
+                "# Closed follow-ups\n\n" + "\n".join(closed) + "\n", encoding="utf-8")
+            kept = [line for line in lines if not re.match(r"^- \[[x-]\]", line)]
+            followups.write_text("\n".join(kept).rstrip() + "\n", encoding="utf-8")
     shutil.rmtree(scratch_dir(root), ignore_errors=True)
     nxt = {"cycle": info["cycle"] + 1, "first_epic": max(epics + [info["first_epic"] - 1]) + 1}
     (st / "cycle.json").write_text(json.dumps(nxt, indent=2) + "\n", encoding="utf-8")
     print(f"archived: {relpath(root, archive)} ({', '.join(moved) or 'nothing'})")
+    if closed:
+        print(f"moved {len(closed)} closed follow-ups to the archive. Open ones stay")
     print(f"cycle: {nxt['cycle']}  mode: {args.mode}  first epic: E{nxt['first_epic']:02d}")
-    if not committed and (st / "ORIENTATION.md").is_file():
-        print("kept ORIENTATION.md: the archived cycle committed no code")
+    if not committed and ((st / "orientation").is_dir() or (st / "ORIENTATION.md").is_file()):
+        print("kept orientation/: the archived cycle committed no code")
     return 0
 
 

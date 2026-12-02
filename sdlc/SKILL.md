@@ -38,7 +38,7 @@ judgment calls it cannot.
 | --- | --- |
 | `brief` | Write the user's request into `.sdlc/BRIEF.md`, then set `mode` in `config.toml`. Use `research` to decide whether or how to make a big change. Use `review` for a review with no changes, which needs no brief. Use `audit` for a review followed by fixes. Use `rewrite` for a reimplementation in a new language or framework. Use `build` for everything else. Set `[docs] site` to `vitepress` when the user wants a documentation website. Ask only what you cannot infer. |
 | `orient` | Invoke `sdlc-orient`. |
-| `configure` | Fill `[commands]` from the Commands section of `ORIENTATION.md`. With `[docs] site = "vitepress"`, add the `docs` and `docs_verify` keys from `$KIT/references/docs-site.md`. Show the commands to the user and ask once for confirmation. Skip the question when the user supplied them. |
+| `configure` | Fill `[commands]` from the Commands section of `orientation/INDEX.md`. With `[docs] site = "vitepress"`, add the `docs` and `docs_verify` keys from `$KIT/references/docs-site.md`. Show the commands to the user and ask once for confirmation. Skip the question when the user supplied them. |
 | `review` | Invoke `sdlc-review`. |
 | `explore`, `dossier`, `dossier-review`, `decide` | Invoke `sdlc-research`. Never choose the option yourself. |
 | `spec` | Invoke `sdlc-spec`. When status lists problems, fix them in the spec files. |
@@ -61,9 +61,9 @@ judgment calls it cannot.
   delete `.sdlc/review/` first.
 - **Next piece of work.** When status says `done` and the user asks for
   something new, run `$SDLC new-cycle --mode <mode>`. It archives the brief,
-  review, specs, PR drafts, and gate results to `.sdlc/archive/<NNN>/`,
-  keeps the config, decisions, follow-ups, and runs, and continues epic
-  numbering. It also archives the orientation when the cycle committed
+  review, specs, PR drafts, gate results, and closed follow-ups to
+  `.sdlc/archive/<NNN>/`. It keeps the config, decisions, open follow-ups,
+  and runs, and continues epic numbering. It also archives the orientation when the cycle committed
   code, so the map is rebuilt. Then start again from the brief.
 
 ## 3. Run autonomously

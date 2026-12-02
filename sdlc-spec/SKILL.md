@@ -18,7 +18,7 @@ in `.sdlc/HANDOFF.md`. `$SDLC` means `python3 $KIT/bin/sdlc`.
 
 ## 1. Establish the source
 
-1. Read `.sdlc/config.toml`, `.sdlc/BRIEF.md`, `.sdlc/ORIENTATION.md`, in
+1. Read `.sdlc/config.toml`, `.sdlc/BRIEF.md`, `.sdlc/orientation/`, in
    audit mode `.sdlc/review/INDEX.md` and its area files, and `$KIT/references/{layout,templates,gates}.md`.
 2. In build mode, every acceptance item in the brief needs an owner. In
    audit mode, every confirmed finding with a blocking severity needs an
@@ -42,9 +42,10 @@ output paths, the template, and the engineering standard in `gates.md`.
    its chosen design.
    `migration-architect`, in rewrite mode, runs before the epics too. It
    reads the original through the orientation and writes
-   `specs/MIGRATION.md` following `$KIT/references/migration.md`: strategy,
-   translation map, the inventory with a fate for every row, parity, and
-   cutover. Epics port leaves first and end with a cutover epic. Every
+   `specs/migration/` following `$KIT/references/migration.md`: an index
+   with strategy, translation map, parity, and cutover, and one inventory
+   file per area with a fate for every row. On a large original, spawn one
+   inventory writer per area on the `author` model. Epics port leaves first and end with a cutover epic. Every
    `port` or `replace` row is owned by a task's `ports`.
    `docs-architect`, when `[docs] site = "vitepress"`, also runs before the
    epics and writes `specs/DOCS.md` following
@@ -56,7 +57,8 @@ output paths, the template, and the engineering standard in `gates.md`.
    `draft`.
 2. `storyteller`, one per story: `STORY-<NN>-<slug>.md`. One
    user-observable behavior with testable acceptance criteria, edge cases in
-   the test intent, and finding links.
+   the test intent, and the review finding keys it resolves in
+   `source_findings`.
 3. `task-splitter`, one per story: that story's `TASK-<NN>-<slug>.md` files.
    Task numbers are unique within the epic, so give each splitter its own
    number range. Each task must be independently committable and must set:
@@ -74,8 +76,8 @@ output paths, the template, and the engineering standard in `gates.md`.
    of tasks that work around the current shape. Follow the engineering
    standard in `gates.md` in both directions: no shortcuts and no
    speculative layers.
-4. `trace-linker`: `INDEX.md` with `mode` from the config, and an owner for
-   every source item.
+4. `trace-linker`: `INDEX.md` with `mode` from the config and the epics
+   table, and an owner for every acceptance item in the brief.
 
 After drafting, you own every spec file.
 
@@ -87,8 +89,10 @@ every listed problem yourself until status moves to `spec-review`. Also
 confirm by reading:
 
 - Every story has at least one task and one acceptance criterion.
-- Every source item appears in a story's finding links or in the change
-  record's rejected or deferred list.
+- Every acceptance item in the brief has a story. In audit mode, status
+  checks the review findings itself: each confirmed blocking finding must be
+  in a story's `source_findings` or deferred with a reason in a change
+  record.
 - No task writes under `.sdlc/`.
 
 Update `.sdlc/HANDOFF.md`, then return to `sdlc`.

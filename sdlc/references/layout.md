@@ -14,7 +14,7 @@ snapshot never sees the rest.
     config.toml             project configuration
     BRIEF.md                the current request
     HANDOFF.md              notes for the next session
-    ORIENTATION.md          repository map
+    orientation/            repository map: INDEX.md, journeys.md, risks.md, modules/
     review/                 latest deep review: INDEX.md plus one file per area
     research/               research mode: evidence/, spikes/, OPTIONS.md, ROADMAP.md, DECISION.md
     cycle.json              cycle number and the first epic id it may use
@@ -35,12 +35,11 @@ snapshot never sees the rest.
           tests.sha256      frozen test files
           deps/             dependency receipts
           builder.md
-          baseline.sha256   snapshot: sha, line count, path
+          snapshot.json     base revision, working-copy changes, hashes of changed files
           subject.txt       files under review
           roles.txt         role instances to spawn
           assign.json       model and verifier model per instance
           diff.patch
-          changes.txt       changed paths at snapshot, deletions included
           checks/           gate logs and receipts
           correctness@model-a.md        one per instance, or the plain role name
           verify/correctness@model-a.check.md
@@ -82,14 +81,14 @@ Slugs are lowercase words joined by hyphens, at most five words.
 | `runs/*/round-*/<instance>.md` | that role instance |
 | `runs/*/round-*/verify/<instance>.check.md` | that instance's verifier |
 | `runs/*/round-*/arbiter.md` | the arbiter |
-| `run.json`, `baseline.sha256`, `subject.txt`, `roles.txt`, `assign.json`, `diff.patch`, `changes.txt`, receipts, `RECONCILED.md`, `VERIFY.md`, `*.VERIFICATION.md` | `sdlc` only |
-| `FOLLOWUPS.md` | `sdlc reconcile` appends, and the orchestrator marks triage |
+| `run.json`, `snapshot.json`, `subject.txt`, `roles.txt`, `assign.json`, `diff.patch`, receipts, `RECONCILED.md`, `VERIFY.md`, `*.VERIFICATION.md` | `sdlc` only |
+| `FOLLOWUPS.md` | `sdlc reconcile` appends, the orchestrator marks triage, and `sdlc new-cycle` moves closed items to the archive |
 | spec files during drafting | the drafting agent that owns that file |
 | spec files after drafting | the orchestrator |
 | `tmp/` | `sdlc tmp` hands out directories, and `sdlc tmp --clean` removes them |
 | `review/` | `sdlc review-report`, except the Summary in `INDEX.md` |
 | `cycle.json`, `archive/` | `sdlc new-cycle` |
-| `BRIEF.md`, `HANDOFF.md`, `ORIENTATION.md`, `DECISIONS.md`, `BLOCKED.md`, `pr/` | the orchestrator |
+| `BRIEF.md`, `HANDOFF.md`, `orientation/`, `DECISIONS.md`, `BLOCKED.md`, `pr/` | the orchestrator |
 
 Frontmatter state changes go through `sdlc set` or `sdlc park`, never a
 hand edit.

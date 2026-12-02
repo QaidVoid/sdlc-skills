@@ -202,7 +202,7 @@ is current from the files in `.sdlc/`.
 #block(width: 100%, inset: (y: 4pt))[
   #set par(justify: false, leading: 1.4em)
   #stage("brief", "your request") #next
-  #stage("orient", "ORIENTATION.md") #next
+  #stage("orient", "orientation/") #next
   #stage("configure", "gate commands") #next
   #stage("review", "audit mode only") #next
   #stage("spec", "epics, stories, tasks") #next
@@ -245,8 +245,11 @@ lifecycle:
 
 + The change happens first, in fix loops. A builder writes code, or the
   orchestrator edits spec files.
-+ `sdlc snapshot` freezes the round. It hashes every file, records the
-  subject under review, picks the roles to spawn, and writes the diff.
++ `sdlc snapshot` freezes the round. It records the base revision and
+  hashes what changed, records the subject under review, picks the roles to
+  spawn, and writes the diff. Unchanged files are checked against the base
+  revision, so a snapshot of LLVM takes about a second and a few hundred
+  bytes.
 + Gate commands run through `sdlc run` and leave receipts.
 + All roles run in parallel. Each writes one report.
 + A verifier checks every report that has a real finding.
@@ -626,7 +629,8 @@ What happens:
 + `sdlc init` creates `.sdlc/`, and the agent writes your request into
   `BRIEF.md` with acceptance criteria it can test.
 + Four scouts map the repository. Their claims are verified, and the agent
-  writes `ORIENTATION.md`.
+  writes `.sdlc/orientation/`: an index, the main journeys, the risks, and
+  one file per major module.
 + The agent proposes `[commands]` from what `toolsmith` found and *asks you
   once* to confirm them.
 + Specs are drafted, then reviewed per epic until no blocking finding
@@ -725,7 +729,7 @@ The agent starts an `R` run with `--since` or `--subject`. Researchers read
 only that target, but keep their full dimensions. A target too large for
 one agent is split into one run per top-level module.
 
-#note[`sdlc-review` reads `ORIENTATION.md` for its module map. Run
+#note[`sdlc-review` reads the orientation's module map. Run
 orientation first on an unfamiliar repository. It is cached and reused.]
 
 == Fix a bug
@@ -754,6 +758,8 @@ stay. Epic numbering continues, so ids never repeat, and `sdlc status`
 shows the cycle and the first free epic. When the archived cycle committed
 code, the orientation is archived too and rebuilt, because the map is out
 of date. A review-only cycle keeps it.
+
+Closed follow-ups move to the archive too, so `FOLLOWUPS.md` only holds open ones.
 
 `new-cycle` refuses while a task is in progress, and asks for `--force`
 before it archives queued or parked tasks.
@@ -870,13 +876,15 @@ repository, commit a copy under `legacy/` first.
 
 Before any epic is drafted, two plans are written:
 
-- `specs/MIGRATION.md`, by the `migration-architect`. It holds the
+- `specs/migration/`, by the `migration-architect`. Its `INDEX.md` holds the
   *strategy*: replace in steps with both running, or at once. Next comes the
   *translation map*, such as goroutines to tokio tasks or GPUI entities to
   app state drawn each frame. Then the *inventory*: every observable
   behavior of the original, from commands, flags, and endpoints to errors,
-  exit codes, and screens. Each item has a fate: `port`, `replace`, or
-  `drop`. Last come the parity approach and the *cutover*.
+  exit codes, and screens, split into one file per area under
+  `inventory/` so it can be written in parallel. Each item has a fate:
+  `port`, `replace`, or `drop`. Last come the parity approach and the
+  *cutover*.
 - `specs/PERF.md`, by the `perf-architect`, with the original as the
   reference to beat.
 
@@ -907,8 +915,11 @@ The conventions are in `references/docs-site.md`.
 
 == Large repositories and monorepos
 
-- Orientation hashes every tracked file once per run. That is fast even for
-  large trees.
+- Snapshots record the base revision and hash only what changed. On LLVM,
+  with 193,000 tracked files, a snapshot takes about a second.
+- The orientation is a directory with one file per module, so each task
+  loads only the modules it touches. The migration inventory is split by
+  area for the same reason.
 - For deep review, ask for one run per module, or let the agent split by the
   orientation's module map.
 - Keep tasks small. A task touching many modules gets slow, noisy reviews.
@@ -1021,7 +1032,9 @@ action.
   [`each limitation needs what and the constraint`], [Name the constraint, or remove the limitation.],
   [`PERF.md is required`], [Rewrite mode or brief targets need the performance plan first.],
   [`DOCS.md is required`], [A documentation site needs its plan before the epics.],
-  [`MIGRATION.md is required`], [Rewrite mode needs the migration plan before the epics.],
+  [`migration/INDEX.md is required`], [Rewrite mode needs the migration plan before the epics.],
+  [`review finding ... has no owner`], [Audit mode: put the key in a story's `source_findings`, or defer it with a reason in a change record.],
+  [`the base revision moved after the snapshot`], [A commit landed after the snapshot. Start a new round.],
   [`INV-... is port but no task ports it`], [Add the id to a task's `ports`, or change its fate with a reason.],
   [`INV-... is drop and needs a note`], [Say why the behavior is dropped, and log the decision.],
   [`a task that ports behavior needs test_first`], [Porting tasks prove parity with failing tests first.],
@@ -1035,7 +1048,7 @@ action.
   [`config.toml`], [you, the agent], [Project configuration.],
   [`BRIEF.md`], [the agent], [The request, non-goals, acceptance, constraints.],
   [`HANDOFF.md`], [the agent], [Kit path, last action, notes for the next session.],
-  [`ORIENTATION.md`], [the agent], [The verified repository map and commands.],
+  [`orientation/`], [the agent], [The verified repository map: `INDEX.md`, journeys, risks, and one file per module.],
   [`review/`], [script, the agent], [The latest deep review: `INDEX.md` plus one file per area.],
   [`cycle.json`], [script], [The cycle number and the first free epic id.],
   [`research/`], [script, the agent], [Research mode: `evidence/`, `spikes/`, `OPTIONS.md`, `ROADMAP.md`, and your `DECISION.md`. Kept across cycles.],
@@ -1047,7 +1060,7 @@ action.
   [`gates/`], [script], [Baseline logs and receipts.],
   [`pr/`], [the agent], [Local PR drafts.],
   [`tmp/`], [script, agents], [Scratch space. Removed by `sdlc tmp --clean` after each commit.],
-  [`specs/`], [the agent], [`INDEX.md`, `MIGRATION.md`, `PERF.md`, `DOCS.md`, change records, and one directory per epic with stories, tasks, and verification records.],
+  [`specs/`], [the agent], [`INDEX.md`, `migration/`, `PERF.md`, `DOCS.md`, change records, and one directory per epic with stories, tasks, and verification records.],
   [`runs/<run>/run.json`], [script], [Run kind, subject, task or epic.],
   [`runs/<run>/round-NN/`], [script, agents], [Snapshot, subject, roles, diff, receipts, reports, verifier checks, arbiter rulings, and `RECONCILED.md`.],
 )

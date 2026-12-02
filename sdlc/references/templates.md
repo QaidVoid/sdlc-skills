@@ -38,12 +38,6 @@ mode: build
 
 - specs/CHANGES/C0001-<slug>.md
 
-## Finding traceability
-
-| Finding | Source | Resolution |
-| --- | --- | --- |
-| sentinel#F001 | runs/R0001-review/round-01/sentinel.md | E01-S01 AC-02 |
-
 ## Epics
 
 | Epic | Outcome | Stories |
@@ -187,14 +181,22 @@ decided: <date read from the machine>
 
 Every number shows the command that produced it.
 
-## .sdlc/specs/MIGRATION.md
+## .sdlc/specs/migration/
 
 Required in rewrite mode. Follow `$KIT/references/migration.md`. `sdlc
-status` checks every section and every inventory row.
+status` checks every section of `INDEX.md` and every inventory row.
+
+```
+specs/migration/
+  INDEX.md              strategy, translation map, parity, cutover
+  inventory/<area>.md   one inventory table per area, such as a tool or module
+```
+
+`INDEX.md`:
 
 ```markdown
 ---
-schema: sdlc-migration/1
+schema: sdlc-migration/2
 ---
 
 # Migration plan
@@ -210,13 +212,6 @@ order.>
 | --- | --- |
 | <source concept> | <target concept and why> |
 
-## Inventory
-
-| ID | Item | Kind | Fate | Note |
-| --- | --- | --- | --- | --- |
-| INV-001 | <observable behavior> | <command, flag, endpoint, screen> | port | |
-| INV-002 | <observable behavior> | <kind> | drop | <reason> |
-
 ## Parity
 
 <How fixtures are recorded from the original, side-by-side runs, generated
@@ -226,6 +221,19 @@ inputs, and screens.>
 
 <The switch, the rollback, and what gets deleted.>
 ```
+
+`inventory/<area>.md`:
+
+```markdown
+# <Area>
+
+| ID | Item | Kind | Fate | Note |
+| --- | --- | --- | --- | --- |
+| INV-001 | <observable behavior> | <command, flag, endpoint, screen> | port | |
+| INV-002 | <observable behavior> | <kind> | drop | <reason> |
+```
+
+Ids are unique across all inventory files.
 
 ## .sdlc/specs/DOCS.md
 
@@ -285,6 +293,11 @@ Source: <brief, review run, close run, or builder discovery>
 - <Item and why.>
 ```
 
+In audit mode, each story lists the review finding keys it resolves in
+`source_findings`. `sdlc status` checks that every confirmed finding at a
+`block_on` severity has a story, or a deferral with a reason in a change
+record, so no hand-kept traceability table is needed.
+
 ## .sdlc/specs/E<NN>-<slug>/EPIC.md
 
 ```markdown
@@ -335,7 +348,7 @@ source_findings: []
 
 ## Affected modules
 
-- <Path from ORIENTATION.md.>
+- <Path from the orientation module table.>
 
 ## Test intent
 
@@ -395,7 +408,7 @@ Write "none" when test_first is false.>
 <type>(<scope>): <imperative fact, at most 68 characters>
 ```
 
-`ports` lists the inventory ids from `MIGRATION.md` that the task
+`ports` lists the inventory ids from `specs/migration/inventory/` that the task
 implements, in rewrite mode. A task with ports needs `test_first: true`.
 
 `area` is `code` or `docs`. A `docs` task builds the documentation site and
@@ -410,11 +423,23 @@ critic tier in `[review.task_critics]`.
 Set `test_first: false` only for tasks with no behavior change: docs,
 pure refactors already covered by tests, build or CI config.
 
-## .sdlc/ORIENTATION.md
+## .sdlc/orientation/
+
+The map is a directory, so an agent loads only the parts its work touches.
+
+```
+orientation/
+  INDEX.md          what the project is, the module table, commands, glossary, open questions
+  journeys.md       the two or three journeys that matter most
+  risks.md          trust boundaries, global state, fragile invariants
+  modules/<name>.md one file per major module
+```
+
+`INDEX.md`:
 
 ```markdown
 ---
-schema: sdlc-orientation/2
+schema: sdlc-orientation/3
 run: O0001-orientation
 revision: <revision from the run's snapshot>
 ---
@@ -422,17 +447,22 @@ revision: <revision from the run's snapshot>
 # Orientation
 
 ## What the project is
-## Journeys
 ## Modules
-## Glossary
+
+| Module | Role | Entry file | Notes |
+| --- | --- | --- | --- |
+| <path> | <one line> | <path> | [modules/<name>.md](modules/<name>.md) |
+
 ## Commands
-## Risk surfaces
+## Glossary
 ## Open questions
 ```
 
-Every structural claim cites `path:line` from a confirmed finding. Journeys
-are step chains with a citation at each hop. Commands are copied exactly
-from confirmed `toolsmith` findings.
+A module gets its own file when there is more to say than one table row:
+its layout, entry points, state, and how it talks to its neighbors. On a
+large tree that is most modules. Every structural claim cites `path:line`
+from a confirmed finding. Journeys are step chains with a citation at each
+hop. Commands are copied exactly from confirmed `toolsmith` findings.
 
 ## .sdlc/review/
 
