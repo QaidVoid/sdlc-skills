@@ -23,7 +23,8 @@ in `.sdlc/HANDOFF.md`. `$SDLC` means `python3 $KIT/bin/sdlc`.
    revision, so work in progress is never measured or disturbed.
 3. If it exits 1, the build fails on the baseline. Write a `## project`
    entry in `.sdlc/BLOCKED.md` with the log path and ask the user. Do not
-   call it a task failure.
+   call it a task failure. Gates measure the committed base revision, so
+   the fix must be committed before `$SDLC gates` runs again.
 4. For each advisory key, add a decision to `DECISIONS.md` and a follow-up
    to `FOLLOWUPS.md` to pay down that debt.
 5. If `test_focused` is empty, record a decision that the red check falls

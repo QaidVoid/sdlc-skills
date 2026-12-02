@@ -61,6 +61,28 @@ After the builder finishes and the round is snapshotted, run into
 reviewed file, such as a formatter, it exits 2 and the change goes to the
 next builder round.
 
+## What the checks guarantee
+
+The script checks stop mistakes and shortcuts. They do not stop an agent
+that sets out to forge evidence, because every agent has a shell and there
+is no secret to sign with. In particular:
+
+- A receipt and its log could be written by hand with a matching hash.
+  `sdlc run` is the only sanctioned writer, and the packet forbids anything
+  else.
+- `config_sha` covers `[commands]` and `[dependencies]` only. Changing
+  `[review]`, `[models]`, or `[pr]` leaves in-flight reports valid on
+  purpose, so tuning never forces reruns.
+- Commands inherit the environment, because builds and tests need it.
+  Receipts store the command, exit code, and log, never the environment.
+- A citation to an unchanged file is checked against the base revision. It
+  fails once a commit moves the base, which is why `record-commit` checks
+  the committed bytes instead of revalidating citations.
+- A command that detaches its own children with a new session can leave
+  them running after a timeout.
+- `run --publish` cannot verify that the user asked in this session. The
+  orchestrator rules make that request mandatory.
+
 ## Commit gate
 
 `$SDLC check-commit <task>` passes only when all of the following hold:

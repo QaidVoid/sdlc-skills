@@ -34,7 +34,8 @@ Skip this step when the epic status is already `closing`.
 
 1. Run `$SDLC new-run X --epic <epic>`, then `$SDLC snapshot <round>`. The
    subject is every file changed since the epic's `base_rev`.
-2. Run every gate key into `<round>/checks`, and `e2e` when it is set.
+2. Run every gate key into `<round>/checks`, and `e2e`, `bench`, and `size`
+   when they are set. Reconcile requires a receipt for each one.
 3. Spawn every instance in `roles.txt` at once, with its assigned model.
    Each packet has the epic, all its stories with their acceptance
    criteria, `diff.patch`, and the receipts. When no other epic remains open, add the global acceptance

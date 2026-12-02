@@ -70,6 +70,9 @@ A fix loop changes the subject until no confirmed finding with a severity in
   questions in the phase output.
 - A failing receipt in `<round>/checks` for a gate key, `test_focused`, or
   `e2e` in close runs, is a critical open item unless the key is advisory.
+- A receipt whose command rewrote reviewed files, or a tree that changed
+  after the snapshot, is a critical open item in a fix loop. A research
+  loop parks instead, because a new run is needed.
 - Open items are confirmed findings with a blocking severity. When a role
   did not report this round, because a gate failed and critics were
   skipped, its open items from the previous round stay open.

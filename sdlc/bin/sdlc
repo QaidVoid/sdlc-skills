@@ -78,6 +78,7 @@ MIGRATION_SECTIONS = ("Strategy", "Translation map", "Parity", "Cutover")
 FATES = ("port", "replace", "drop")
 PERF_SECTIONS = ("Workloads", "Reference", "Targets", "Designs considered", "Chosen design", "Floor")
 DEP_META = re.compile(r"[;&|<>`$\n\\]")
+FILTER_TEXT = re.compile(r"^[A-Za-z0-9_:./\[\]*=, -]+$")
 SKIP_DIRS = {"node_modules", "target", "dist", "build", "__pycache__"}
 MAX_REF_SPAN = 40
 
@@ -236,10 +237,23 @@ def matches_any(path: str, patterns: list[str]) -> bool:
 
 
 def advisory_keys(root: Path) -> set[str]:
-    verify = root / STATE / "VERIFY.md"
-    if not verify.is_file():
+    """Gate keys other than build that failed on the baseline, read from verified receipts."""
+    if not (root / STATE / "VERIFY.md").is_file():
         return set()
-    return set(read_frontmatter(verify).get("advisory") or [])
+    current = config_sha(load_config(root))
+    advisory = set()
+    for path in (root / STATE / "gates").glob("*.receipt.json"):
+        try:
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+            log = root / receipt["log"]
+            valid = (receipt.get("schema") == "sdlc-receipt/1" and log.is_file()
+                     and sha256(log.read_bytes()) == receipt.get("log_sha256")
+                     and receipt.get("config_sha") == current)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if valid and receipt.get("exit_code") != 0 and receipt.get("key") != "build":
+            advisory.add(receipt["key"])
+    return advisory
 
 
 def capture(args: list[str], root: Path, check: bool = True) -> str:
@@ -354,13 +368,26 @@ def write_manifest(root: Path, out: Path, paths: list[str]) -> str:
     return sha256(out.read_bytes())
 
 
+def read_json(path: Path) -> dict:
+    """Read a JSON object that sdlc wrote, failing cleanly when it is missing or corrupt."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise Fail(f"{path}: cannot read: {exc}") from None
+    if not isinstance(data, dict):
+        raise Fail(f"{path}: expected a JSON object")
+    return data
+
+
 def read_manifest(path: Path) -> dict[str, tuple[str, int]]:
+    if not path.is_file():
+        raise Fail(f"manifest not found: {path}")
     entries = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line:
             continue
         parts = line.split("\t", 2)
-        if len(parts) != 3:
+        if len(parts) != 3 or not parts[1].lstrip("-").isdigit():
             raise Fail(f"{path}: malformed manifest line {line!r}")
         entries[parts[2]] = (parts[0], int(parts[1]))
     return entries
@@ -383,9 +410,12 @@ def review_done(root: Path) -> bool:
 def cycle_info(root: Path) -> dict:
     """Return the cycle number and the first epic number the current cycle may use."""
     path = root / STATE / "cycle.json"
-    if path.is_file():
-        return json.loads(path.read_text(encoding="utf-8"))
-    return {"cycle": 1, "first_epic": 1}
+    if not path.is_file():
+        return {"cycle": 1, "first_epic": 1}
+    data = read_json(path)
+    if not all(isinstance(data.get(k), int) for k in ("cycle", "first_epic")):
+        raise Fail(f"{path}: cycle and first_epic must be integers")
+    return data
 
 
 def scratch_dir(root: Path) -> Path:
@@ -419,7 +449,10 @@ def load_run(run_dir: Path) -> dict:
     path = run_dir / "run.json"
     if not path.is_file():
         raise Fail(f"{run_dir} is not a run directory: run.json is missing")
-    return json.loads(path.read_text(encoding="utf-8"))
+    data = read_json(path)
+    if data.get("kind") not in RUN_KINDS:
+        raise Fail(f"{path}: kind must be one of {', '.join(RUN_KINDS)}")
+    return data
 
 
 def find_round_dir(path: Path) -> Path:
@@ -636,7 +669,7 @@ def plan_problems(root: Path, name: str, sections: tuple[str, ...], reason: str)
     for title in sections:
         lines = [line for line in md_section(text, title) or []
                  if not re.fullmatch(r"\|[\s|:-]*\|", line.strip())
-                 and not re.search(r"<[a-z][^>]*>", line)]
+                 and not re.search(r"<[A-Za-z][^>]*>", line)]
         if title in ("Workloads", "Reference", "Targets"):
             lines = lines[1:]
         if not lines:
@@ -1050,7 +1083,7 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
     if not verify.is_file() or read_frontmatter(verify).get("config_sha") != config_sha(cfg):
         return "gates", None, "invoke sdlc-gates", []
     if read_frontmatter(verify).get("blocking"):
-        return ("blocked", None, "the build fails on the baseline. Fix it with the user, "
+        return ("blocked", None, "the build fails on the base revision. Commit a fix with the user, "
                 "then run sdlc-gates again", [f"blocking gate keys: {read_frontmatter(verify)['blocking']}"])
     tasks = load_tasks(root)
     by_id = {t["id"]: t for t in tasks}
@@ -1279,6 +1312,24 @@ def expand_paths(root: Path, vcs: str, items: list[str]) -> list[str]:
     return sorted(set(out))
 
 
+def spec_subject(root: Path, epic_path: Path) -> list[str]:
+    files = [p for p in sorted(epic_path.parent.glob("*.md"))
+             if not p.name.endswith(".VERIFICATION.md")]
+    index = specs_dir(root) / "INDEX.md"
+    if index.is_file():
+        files.append(index)
+    return [relpath(root, p) for p in files]
+
+
+def dossier_subject(root: Path) -> list[str]:
+    files = [research_dir(root) / n for n in ("OPTIONS.md", "ROADMAP.md")]
+    files += sorted((research_dir(root) / "spikes").glob("*.md"))
+    missing = [relpath(root, f) for f in files if not f.is_file()]
+    if missing:
+        raise Fail(f"the dossier is incomplete: {', '.join(missing)} missing")
+    return [relpath(root, f) for f in files]
+
+
 def cmd_new_run(args: argparse.Namespace) -> int:
     """Create the next run directory of a kind, with run.json and round-01."""
     root = find_root(args.root)
@@ -1299,12 +1350,7 @@ def cmd_new_run(args: argparse.Namespace) -> int:
         epic = read_frontmatter(epic_path)
         run["epic"] = relpath(root, epic_path)
         if kind == "S":
-            files = [p for p in sorted(epic_path.parent.glob("*.md"))
-                     if not p.name.endswith(".VERIFICATION.md")]
-            index = specs_dir(root) / "INDEX.md"
-            if index.is_file():
-                files.append(index)
-            run["subject"] = [relpath(root, p) for p in files]
+            run["subject"] = spec_subject(root, epic_path)
             slug = f"{str(epic.get('id', 'epic')).lower()}-spec"
         else:
             base = epic.get("base_rev")
@@ -1318,12 +1364,7 @@ def cmd_new_run(args: argparse.Namespace) -> int:
         if args.subject:
             run["subject"] = expand_paths(root, vcs, args.subject)
     elif kind == "D":
-        files = [research_dir(root) / n for n in ("OPTIONS.md", "ROADMAP.md")]
-        files += sorted((research_dir(root) / "spikes").glob("*.md"))
-        missing = [relpath(root, f) for f in files if not f.is_file()]
-        if missing:
-            raise Fail(f"the dossier is incomplete: {', '.join(missing)} missing")
-        run["subject"] = [relpath(root, f) for f in files]
+        run["subject"] = dossier_subject(root)
         slug = "dossier"
     else:
         slug = "orientation"
@@ -1371,30 +1412,37 @@ def cmd_new_round(args: argparse.Namespace) -> int:
     return 0
 
 
+def role_list(review: dict, key: str) -> list[str]:
+    value = review.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(r, str) for r in value):
+        raise Fail(f"[review] {key} must be a list of role names")
+    return list(value)
+
+
 def round_roles(root: Path, cfg: dict, run: dict, subject_changes: list[str]) -> list[str]:
     review = section(cfg, "review")
     kind = run["kind"]
     if kind == "O":
-        roles = list(review.get("scouts", []))
+        roles = role_list(review, "scouts")
     elif kind == "R":
-        roles = list(review.get("researchers", []))
+        roles = role_list(review, "researchers")
     elif kind == "E":
-        roles = list(review.get("explorers", []))
+        roles = role_list(review, "explorers")
     elif kind == "D":
-        roles = list(review.get("decision_critics", []))
+        roles = role_list(review, "decision_critics")
     elif kind == "S":
-        roles = list(review.get("spec_critics", []))
+        roles = role_list(review, "spec_critics")
     elif kind == "X":
-        roles = list(review.get("close_critics", []))
+        roles = role_list(review, "close_critics")
     else:
         task = read_frontmatter(root / run["task"])
         tiers = section(review, "task_critics")
         if task.get("area") == "docs":
-            roles = list(review.get("docs_critics", []))
+            roles = role_list(review, "docs_critics")
         elif not isinstance(task.get("risk"), str) or task.get("risk") not in tiers:
             raise Fail(f"task risk {task.get('risk')!r} has no entry in [review.task_critics]")
         else:
-            roles = list(tiers[task["risk"]])
+            roles = role_list(tiers, task["risk"])
     task_data = read_frontmatter(root / run["task"]) if kind == "T" else {}
     if cfg.get("mode") == "rewrite" and kind in ("T", "X") and task_data.get("area") != "docs":
         if "perf" not in roles:
@@ -1448,22 +1496,29 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     changes: list[str] = []
     if kind in ("T", "X"):
         changes = changed_files(root, vcs, run.get("since") if kind == "X" else None)
-        subject = [c for c in changes if (root / c).is_file()]
-        if not subject:
+        if not changes:
             raise Fail("nothing to review: the working copy has no changes")
+        subject = [c for c in changes if (root / c).is_file()]
     elif kind == "R" and run.get("since") and not run.get("subject"):
         subject = [c for c in changed_files(root, vcs, run["since"]) if (root / c).is_file()]
+    elif kind == "S":
+        subject = spec_subject(root, root / run["epic"])
+    elif kind == "D":
+        subject = dossier_subject(root)
     else:
         subject = list(run.get("subject") or [])
     roles = round_roles(root, cfg, run, changes)
     assign = role_instances(cfg, roles)
-    sha = write_snapshot(root, vcs, snapshot, subject, changes if kind == "T" else None)
     (round_dir / "subject.txt").write_text("".join(f"{s}\n" for s in subject), encoding="utf-8")
     (round_dir / "roles.txt").write_text("".join(f"{r}\n" for r in assign), encoding="utf-8")
     (round_dir / "assign.json").write_text(json.dumps(assign, indent=2) + "\n", encoding="utf-8")
     if kind in ("T", "X"):
         patch = diff_patch(root, vcs, run.get("since") if kind == "X" else None)
         (round_dir / "diff.patch").write_text(patch, encoding="utf-8")
+    partial = round_dir / "snapshot.json.partial"
+    write_snapshot(root, vcs, partial, subject, changes if kind == "T" else None)
+    os.replace(partial, snapshot)
+    sha = sha256(snapshot.read_bytes())
     if vcs == "jj":
         track = capture(["jj", "config", "get", "snapshot.auto-track"], root, check=False).strip()
         if track and track != "all()":
@@ -1504,6 +1559,14 @@ def cmd_freeze(args: argparse.Namespace) -> int:
     return 0
 
 
+def kill_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+
+
 def execute(command: str, cwd: Path, log: Path, timeout: int,
             tmpdir: Path) -> tuple[int, bool, float]:
     start = time.monotonic()
@@ -1515,22 +1578,24 @@ def execute(command: str, cwd: Path, log: Path, timeout: int,
         try:
             code, timed_out = proc.wait(timeout=timeout), False
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            proc.wait()
+            kill_group(proc)
             code, timed_out = 124, True
+        except BaseException:
+            kill_group(proc)
+            raise
     return code, timed_out, round(time.monotonic() - start, 2)
 
 
 def run_commands(root: Path, cfg: dict, out: Path, key: str, commands: list[str],
                  repeat: int = 1, baseline: str | None = None,
-                 cwd: Path | None = None) -> list[dict]:
+                 cwd: Path | None = None, round_dir: Path | None = None,
+                 start: int = 1) -> list[dict]:
     out.mkdir(parents=True, exist_ok=True)
-    timeout = int(section(cfg, "run").get("timeout_s", 1800))
+    timeout = section(cfg, "run").get("timeout_s", 1800)
+    if not isinstance(timeout, int) or timeout <= 0:
+        raise Fail("[run] timeout_s must be a positive integer")
     receipts = []
-    for index, command in enumerate(commands, 1):
+    for index, command in enumerate(commands, start):
         for attempt in range(1, repeat + 1):
             name = f"{key}-{index}" + (f"-{attempt}" if repeat > 1 else "")
             log = out / f"{name}.log"
@@ -1544,12 +1609,13 @@ def run_commands(root: Path, cfg: dict, out: Path, key: str, commands: list[str]
                 "exit_code": code, "timed_out": timed_out, "duration_s": duration,
                 "log": relpath(root, log), "log_sha256": sha256(log.read_bytes()),
                 "config_sha": config_sha(cfg), "baseline": baseline, "finished": now(),
+                "drift": Round(root, round_dir).drift() if round_dir else [],
             }
             (out / f"{name}.receipt.json").write_text(json.dumps(receipt, indent=2) + "\n",
                                                       encoding="utf-8")
             receipts.append(receipt)
             state = "timed out" if timed_out else f"exit {code}"
-            print(f"{name}: {state} in {duration}s: {command}")
+            print(f"{name}: {state} in {duration}s: {command} (log {relpath(root, log)})")
     return receipts
 
 
@@ -1570,8 +1636,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         prefixes = section(cfg, "dependencies").get("add_prefixes", [])
         if DEP_META.search(args.dep):
             raise Fail("a dependency command must be one plain command with no shell operators")
-        if not any(args.dep == p or args.dep.startswith(p + " ") for p in prefixes):
+        prefix = next((p for p in prefixes if args.dep == p or args.dep.startswith(p + " ")), None)
+        if prefix is None:
             raise Fail(f"dependency command must start with one of: {', '.join(prefixes)}")
+        denied = denied_packages(args.dep, prefix, section(cfg, "dependencies").get("deny", []))
+        if denied:
+            raise Fail(f"[dependencies] deny forbids: {', '.join(denied)}")
         key, commands = "dependency", [args.dep]
     else:
         if not args.key:
@@ -1583,21 +1653,51 @@ def cmd_run(args: argparse.Namespace) -> int:
         if any("{filter}" in c for c in commands):
             if not args.filter:
                 raise Fail(f"[commands] {key} needs --filter")
+            if not FILTER_TEXT.match(args.filter):
+                raise Fail("a filter may hold letters, digits, spaces, and _ : . / [ ] * = , - only")
             commands = [c.replace("{filter}", shlex.quote(args.filter)) for c in commands]
         if any("{diff}" in c for c in commands):
             patch = round_dir / "diff.patch" if round_dir else None
             if patch is None or not patch.is_file():
                 raise Fail(f"[commands] {key} uses {{diff}}, so run it inside a snapshotted round")
             commands = [c.replace("{diff}", shlex.quote(str(patch))) for c in commands]
-    receipts = run_commands(root, cfg, out, key, commands, max(1, args.repeat), baseline)
+    start = 1
+    if args.dep:
+        taken = [int(m.group(1)) for f in out.glob("dependency-*.receipt.json")
+                 if (m := re.fullmatch(r"dependency-(\d+)\.receipt\.json", f.name))]
+        start = max(taken, default=0) + 1
+    receipts = run_commands(root, cfg, out, key, commands, max(1, args.repeat), baseline,
+                            round_dir=round_dir, start=start)
+    if args.dep:
+        record_manifests(root, cfg, out / f"dependency-{start}.receipt.json")
     status = 0 if all(r["exit_code"] == 0 for r in receipts) else 1
-    if round_dir:
-        touched = Round(root, round_dir).drift()
-        if touched:
-            print(f"error: the command modified reviewed files: {', '.join(touched)}. "
-                  "Fold that change into the next builder round")
-            status = 2
+    touched = sorted({d for r in receipts for d in r.get("drift") or []})
+    if touched:
+        print(f"error: the command modified reviewed files: {', '.join(touched)}. "
+              "Fold that change into the next builder round")
+        status = 2
     return status
+
+
+def denied_packages(command: str, prefix: str, deny: list) -> list[str]:
+    """Return the packages a dependency command names that [dependencies] deny forbids."""
+    names = []
+    for token in shlex.split(command)[len(prefix.split()):]:
+        if token.startswith("-"):
+            continue
+        name = "@" + token[1:].split("@")[0] if token.startswith("@") else token.split("@")[0]
+        names.append(re.split(r"[=<>~!]", name)[0].lower())
+    return sorted({n for n in names if n in {str(d).lower() for d in deny}})
+
+
+def record_manifests(root: Path, cfg: dict, receipt_path: Path) -> None:
+    """Store the hashes of changed manifests right after a package-manager command ran."""
+    receipt = read_json(receipt_path)
+    vcs = detect_vcs(root)
+    changed = changed_files(root, vcs) if vcs != "none" else []
+    receipt["manifests"] = {c: digest_file(root / c)[0] for c in changed
+                            if matches_any(c, manifest_globs(cfg)) and (root / c).is_file()}
+    receipt_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
 
 
 def base_revision(root: Path, vcs: str) -> str:
@@ -1635,6 +1735,7 @@ def cmd_gates(args: argparse.Namespace) -> int:
     cfg = load_config(root)
     vcs = detect_vcs(root)
     out = root / STATE / "gates"
+    (root / STATE / "VERIFY.md").unlink(missing_ok=True)
     if out.is_dir():
         shutil.rmtree(out)
     rows = []
@@ -1681,7 +1782,7 @@ class Round:
         self.config_sha = config_sha(self.cfg)
         snapshot, legacy = round_dir / "snapshot.json", round_dir / "baseline.sha256"
         if snapshot.is_file():
-            self.snap = json.loads(snapshot.read_text(encoding="utf-8"))
+            self.snap = read_json(snapshot)
         elif legacy.is_file():
             files = {k: list(v) for k, v in read_manifest(legacy).items()}
             self.snap = {"vcs": "none", "revision": "none", "changed": [], "files": files}
@@ -1697,7 +1798,7 @@ class Round:
         roles = round_dir / "roles.txt"
         self.roles = lines_of(roles.read_text(encoding="utf-8")) if roles.is_file() else []
         assign = round_dir / "assign.json"
-        self.assign = json.loads(assign.read_text(encoding="utf-8")) if assign.is_file() else {}
+        self.assign = read_json(assign) if assign.is_file() else {}
         previous = self.run_dir / f"round-{self.number - 1:02d}" / "RECONCILED.md"
         self.previous = read_frontmatter(previous) if previous.is_file() else {}
         self._current: dict[str, tuple[str, list[str], bool] | None] = {}
@@ -1771,7 +1872,8 @@ class Round:
         return {"role": name, "model": "", "verifier": ""} if name in known_roles() else None
 
     def prev_open(self, role: str | None = None) -> list[dict]:
-        items = self.previous.get("open") or []
+        items = [i for i in self.previous.get("open") or []
+                 if isinstance(i, dict) and isinstance(i.get("key"), str)]
         return [i for i in items if role is None or i["key"].split("#", 1)[0] == role]
 
     def label(self, path: Path) -> str:
@@ -1835,14 +1937,20 @@ def check_receipt(errs: list[str], rnd: Round, name, status: str | None = None) 
     if not isinstance(name, str):
         errs.append(f"receipt path must be a string, got {name!r}")
         return None
+    if Path(name).is_absolute() or ".." in Path(name).parts:
+        errs.append(f"receipt path must be relative to the project, got {name}")
+        return None
     path = rnd.root / name
     if not path.is_file():
         errs.append(f"receipt not found: {name}")
         return None
     try:
         receipt = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, UnicodeDecodeError):
         errs.append(f"receipt is not JSON: {name}")
+        return None
+    if not isinstance(receipt, dict):
+        errs.append(f"receipt is not a JSON object: {name}")
         return None
     log = rnd.root / str(receipt.get("log", ""))
     if receipt.get("schema") != "sdlc-receipt/1":
@@ -1853,6 +1961,9 @@ def check_receipt(errs: list[str], rnd: Round, name, status: str | None = None) 
         errs.append(f"{name}: recorded under a different config")
     elif receipt.get("baseline") and rnd.baseline and receipt["baseline"] != rnd.baseline:
         errs.append(f"{name}: recorded against a different snapshot")
+    elif status == "CLEAN" and receipt.get("drift"):
+        errs.append(f"{name}: report is CLEAN but `{receipt.get('command')}` modified reviewed "
+                    "files")
     elif (status == "CLEAN" and receipt.get("exit_code") != 0
           and receipt.get("key") not in advisory_keys(rnd.root) | {"mutate", *MEASURE_KEYS}):
         errs.append(f"{name}: report is CLEAN but `{receipt.get('command')}` exited "
@@ -1881,7 +1992,9 @@ def covered(path: str, patterns: list[str]) -> bool:
                for p in patterns)
 
 
-def check_findings(errs: list[str], rnd: Round, data: dict, kind: str, name: str) -> None:
+def check_findings(errs: list[str], rnd: Round, data: dict, kind: str, name: str,
+                   blocked: bool = False) -> None:
+    """Validate findings, and unless the report is BLOCKED, its status, coverage, and checks."""
     findings = entries(errs, data, "findings", required=True)
     ids: set[str] = set()
     for index, finding in enumerate(findings):
@@ -1909,6 +2022,8 @@ def check_findings(errs: list[str], rnd: Round, data: dict, kind: str, name: str
             errs.append("status is CLEAN but findings is not empty")
         if status == "FINDINGS" and not findings:
             errs.append("status is FINDINGS but findings is empty")
+    if blocked:
+        return
     coverage = data.get("coverage")
     if not isinstance(coverage, dict):
         errs.append("coverage must be a mapping with paths and dimensions")
@@ -2134,6 +2249,8 @@ def validate_report(rnd: Round, path: Path, needs: set[str] | None = None) -> tu
     except (TypeError, AttributeError) as exc:
         errs.append(f"malformed report: {type(exc).__name__}: {exc}")
     if data["status"] == "BLOCKED":
+        if kind in ("scout", "researcher", "critic") and data.get("findings"):
+            check_findings(errs, rnd, data, kind, name, blocked=True)
         return data, errs
     try:
         if kind in ("scout", "researcher", "critic"):
@@ -2202,7 +2319,14 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
                 invalid[rnd.label(path)] = ["receipt was not recorded against this snapshot"]
                 continue
             seen_keys.add(receipt["key"])
-            if (receipt["key"] in fail_keys and receipt["key"] not in advisory
+            if receipt.get("drift"):
+                gate_failures.append({
+                    "key": f"gate#{path.name.removesuffix('.receipt.json')}", "severity": "critical",
+                    "ref": receipt["log"], "upheld": False,
+                    "claim": f"`{receipt['command']}` modified reviewed files: "
+                             f"{', '.join(receipt['drift'])}",
+                    "fix": "make the builder produce that change, then start a new round"})
+            elif (receipt["key"] in fail_keys and receipt["key"] not in advisory
                     and receipt["exit_code"] != 0):
                 gate_failures.append({
                     "key": f"gate#{path.name.removesuffix('.receipt.json')}",
@@ -2211,6 +2335,14 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
                     "fix": "make the command pass. Read the log", "upheld": False})
         if not gate_failures:
             missing.extend(f"gate:{k}" for k in sorted(required - seen_keys))
+    drift = rnd.drift() if rnd.baseline else []
+    if drift and rnd.research:
+        blocked.append({"key": "snapshot", "reason": "the tree changed after the snapshot: "
+                        f"{', '.join(drift[:5])}. Start a new run"})
+    elif drift:
+        gate_failures.append({"key": "drift#tree", "severity": "critical", "ref": "snapshot.json",
+                              "claim": f"the tree changed after the snapshot: {', '.join(drift[:5])}",
+                              "fix": "start a new round from the current tree", "upheld": False})
 
     prev_items = {i["key"]: i for i in rnd.prev_open()}
     items: dict[str, dict] = {}
@@ -2232,7 +2364,7 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
                 state = "unverified"
             else:
                 state = {"CONFIRMED": "confirmed", "REFUTED": "refuted",
-                         "UNSURE": "unsure"}[verdicts[finding["id"]]]
+                         "UNSURE": "unsure"}.get(verdicts.get(finding["id"]), "unverified")
             key = f"{role}#{finding['id']}"
             items[key] = {"key": key, "severity": finding["severity"], "ref": finding["ref"],
                           "claim": finding["claim"], "fix": finding.get("fix", ""),
@@ -2314,6 +2446,8 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
     pending_tests = [n for n in pending if n["key"].startswith("test#")]
     if blocked or (needs_user and not rnd.research):
         verdict = "NEEDS_USER"
+    elif invalid:
+        verdict = "RERUN"
     elif pending_tests:
         verdict = "ARBITRATE"
     elif gate_failures:
@@ -2385,7 +2519,7 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
     root = find_root(args.root)
     round_dir = find_round_dir(Path(args.round))
     rnd = Round(root, round_dir)
-    if rnd.baseline is None and not (rnd.dir / "checks").is_dir():
+    if rnd.baseline is None:
         raise Fail("the round has no snapshot yet")
     result = analyze(rnd)
     data = {k: v for k, v in result.items() if k != "need_keys"}
@@ -2582,20 +2716,26 @@ def cmd_set(args: argparse.Namespace) -> int:
         path = resolve_task(root, args.file)
     elif re.fullmatch(r"E\d{2}", args.file):
         path = resolve_epic(root, args.file)
+    label = relpath(root, path)
     data = read_frontmatter(path)
     _, body = split_frontmatter(path.read_text(encoding="utf-8"))
     for assignment in args.assignments:
         if "=" not in assignment:
             raise Fail(f"expected key=value, got {assignment!r}")
         key, raw = assignment.split("=", 1)
-        value = raw if key in STRING_KEYS else (yaml.safe_load(raw) if raw else "")
+        try:
+            value = raw if key in STRING_KEYS else (yaml.safe_load(raw) if raw else "")
+        except yaml.YAMLError as exc:
+            raise Fail(f"{key}: value is not valid YAML: {exc}") from None
+        if data.get("schema") == "sdlc-task/2" and (key == "commit" or value == "committed"):
+            raise Fail("only `sdlc record-commit` marks a task committed, after it checks the commit")
         if key == "status":
             allowed = {"sdlc-task/2": TASK_STATES, "sdlc-epic/2": EPIC_STATES}.get(data.get("schema"))
             if allowed and value not in allowed:
                 raise Fail(f"status must be one of {', '.join(allowed)}")
         data[key] = value
     write_frontmatter(path, data, body)
-    print(f"updated {relpath(root, path)}")
+    print(f"updated {label}")
     return 0
 
 
@@ -2631,24 +2771,61 @@ def latest_task_round(root: Path, task_path: Path) -> Round:
     return Round(root, rounds[-1])
 
 
-def task_scope(rnd: Round, text: str, deps_ok: bool) -> list[str]:
+def task_scope(rnd: Round, text: str, recorded: list[str]) -> list[str]:
     patterns = md_items(text, "Files in scope") + md_items(text, "Tests in scope")
     for path in sorted(rnd.run_dir.glob("round-*/test-author.md")):
         patterns += [str(t) for t in read_frontmatter(path).get("tests") or []]
-    if deps_ok:
-        patterns += manifest_globs(rnd.cfg)
-    return patterns
+    return patterns + recorded
 
 
-def dependency_receipts(rnd: Round) -> list[dict]:
+def verified_receipts(rnd: Round, pattern: str) -> list[dict]:
+    """Receipts under the run that sdlc wrote and whose logs are intact, oldest first."""
     found = []
-    for path in sorted(rnd.run_dir.glob("round-*/deps/dependency-*.receipt.json")):
-        receipt = json.loads(path.read_text(encoding="utf-8"))
-        log = rnd.root / receipt.get("log", "")
-        if (receipt.get("exit_code") == 0 and log.is_file()
-                and sha256(log.read_bytes()) == receipt.get("log_sha256")):
+    for path in sorted(rnd.run_dir.glob(pattern)):
+        errs: list[str] = []
+        receipt = check_receipt(errs, rnd, relpath(rnd.root, path))
+        if receipt is not None and not errs:
             found.append(receipt)
-    return found
+    return sorted(found, key=lambda r: str(r.get("finished", "")))
+
+
+def manifest_problems(root: Path, rnd: Round, changes: list[str]) -> tuple[list[str], list[str]]:
+    """Check each changed manifest against the newest package-manager command that recorded it."""
+    deps = [r for r in verified_receipts(rnd, "round-*/deps/dependency-*.receipt.json")
+            if r.get("key") == "dependency" and r.get("exit_code") == 0]
+    problems, recorded = [], []
+    for path in (c for c in changes if matches_any(c, manifest_globs(rnd.cfg))):
+        hashes = [r["manifests"][path] for r in deps if path in (r.get("manifests") or {})]
+        if not hashes:
+            problems.append(f"{path} changed without an `sdlc run --dep` command that recorded it")
+            continue
+        recorded.append(path)
+        current = digest_file(root / path)[0] if (root / path).is_file() else None
+        if current != hashes[-1]:
+            problems.append(f"{path} changed after its package-manager command. Hand edits to a "
+                            "manifest are not allowed")
+    return problems, recorded
+
+
+def frozen_problems(root: Path, runs: list[Path]) -> list[str]:
+    """Frozen tests match the newest manifest, and every later manifest follows an upheld dispute."""
+    problems, manifests = [], []
+    for run in runs:
+        rounds = sorted(run.glob("round-*/tests.sha256"))
+        for index, manifest in enumerate(rounds):
+            if index:
+                number = round_number(manifest.parent)
+                before = run / f"round-{number - 1:02d}" / "RECONCILED.md"
+                upheld = read_frontmatter(before).get("upheld") or [] if before.is_file() else []
+                if not any(str(k).startswith("test#") for k in upheld):
+                    problems.append(f"{relpath(root, manifest)} re-froze tests without an upheld "
+                                    "test dispute")
+        manifests += rounds
+    if manifests:
+        for name, (digest, _) in read_manifest(manifests[-1]).items():
+            if not (root / name).is_file() or digest_file(root / name)[0] != digest:
+                problems.append(f"frozen test changed without an upheld dispute: {name}")
+    return problems
 
 
 def review_problems(root: Path, vcs: str, rnd: Round) -> list[str]:
@@ -2681,27 +2858,22 @@ def cmd_check_commit(args: argparse.Namespace) -> int:
     edited = [d for d in rnd.drift() if d not in added and d not in dropped]
     if edited:
         problems.append(f"files changed after the final review: {', '.join(edited)}")
-    deps = dependency_receipts(rnd)
-    manifests = [c for c in changes if matches_any(c, manifest_globs(rnd.cfg))]
-    if manifests and not deps:
-        problems.append(f"manifest changed without an `sdlc run --dep` receipt: {', '.join(manifests)}")
-    scope = task_scope(rnd, text, bool(deps))
+    manifest_issues, recorded = manifest_problems(root, rnd, changes)
+    problems.extend(manifest_issues)
+    scope = task_scope(rnd, text, recorded)
     outside = [c for c in changes if not in_scope(c, scope)]
     if outside:
         problems.append(f"files outside the task scope: {', '.join(outside)}")
     runs = task_runs(root, task_path)
-    frozen = sorted(p for run in runs for p in run.glob("round-*/tests.sha256"))
-    if frozen:
-        for name, (digest, _) in read_manifest(frozen[-1]).items():
-            if not (root / name).is_file() or digest_file(root / name)[0] != digest:
-                problems.append(f"frozen test changed without an upheld dispute: {name}")
+    problems.extend(frozen_problems(root, runs))
     red_possible = bool(command_list(rnd.cfg, "test_focused")) or (
         bool(command_list(rnd.cfg, "test")) and "test" not in advisory_keys(root))
     if task.get("test_first") is True and red_possible:
-        reds = [json.loads(p.read_text(encoding="utf-8"))
-                for run in runs for p in run.glob("round-*/red/*.receipt.json")]
+        reds = [r for run in runs
+                for r in verified_receipts(Round(root, round_dirs(run)[-1]), "round-*/red/*.receipt.json")
+                if r.get("key") in ("test", "test_focused")]
         if not any(r.get("exit_code") != 0 for r in reds):
-            problems.append("test_first task has no failing red run recorded")
+            problems.append("test_first task has no failing red run recorded by `sdlc run`")
     current = None
     patch = rnd.dir / "diff.patch"
     for line in patch.read_text(encoding="utf-8").splitlines() if patch.is_file() else []:
@@ -2761,6 +2933,9 @@ def cmd_record_commit(args: argparse.Namespace) -> int:
     missing = sorted(set(rnd.subject) - set(files))
     if missing:
         problems.append(f"reviewed files missing from the commit: {', '.join(missing)}")
+    extra = sorted(set(files) - set(rnd.snap.get("changed") or rnd.subject))
+    if extra:
+        problems.append(f"the commit holds files that were never reviewed: {', '.join(extra)}")
     leftover = [c for c in changed_files(root, vcs) if c in rnd.subject]
     if leftover:
         problems.append(f"reviewed files still uncommitted: {', '.join(leftover)}")
@@ -2813,40 +2988,54 @@ def cmd_tmp(args: argparse.Namespace) -> int:
 
 
 def cmd_new_cycle(args: argparse.Namespace) -> int:
-    """Archive a finished piece of work and start the next one in the given mode."""
+    """Archive a finished piece of work and start the next one in the given mode.
+
+    The archive is built under `archive/NNN.partial` with a plan file, so an interrupted run
+    resumes where it stopped. It becomes `archive/NNN` only when everything has moved.
+    """
     root = find_root(args.root)
     if args.mode not in MODES:
         raise Fail(f"mode must be one of {', '.join(MODES)}")
     st = root / STATE
-    tasks = [t for t in load_tasks(root) if "_error" not in t]
-    busy = [t["id"] for t in tasks if t.get("status") in ACTIVE_STATES | {"clean"}]
-    if busy:
-        raise Fail(f"tasks are in progress: {', '.join(busy)}. Finish or park them first")
-    left = [t["id"] for t in tasks if t.get("status") in ("queued", "blocked")]
-    if left and not args.force:
-        raise Fail(f"unfinished tasks would be archived: {', '.join(left)}. "
-                   "Pass --force to archive them anyway")
-    info = cycle_info(root)
-    archive = st / "archive" / f"{info['cycle']:03d}"
-    if archive.exists():
-        raise Fail(f"{relpath(root, archive)} already exists")
-    archive.mkdir(parents=True)
-    epics = [int(str(e["id"])[1:]) for e in load_epics(root)
-             if re.fullmatch(r"E\d{2}", str(e.get("id")))]
-    committed = any(t.get("status") == "committed" for t in tasks)
-    names = ["BRIEF.md", "review", "HANDOFF.md", "BLOCKED.md", "VERIFY.md", "specs", "pr",
-             "gates"]
-    if committed:
+    partials = sorted((st / "archive").glob("*.partial")) if (st / "archive").is_dir() else []
+    if partials:
+        partial = partials[-1]
+        plan = read_json(partial / "new-cycle.json")
+        print(f"resuming {relpath(root, partial)}")
+    else:
+        tasks = [t for t in load_tasks(root) if "_error" not in t]
+        busy = [t["id"] for t in tasks if t.get("status") in ACTIVE_STATES | {"clean"}]
+        if busy:
+            raise Fail(f"tasks are in progress: {', '.join(busy)}. Finish or park them first")
+        left = [t["id"] for t in tasks if t.get("status") in ("queued", "blocked")]
+        if left and not args.force:
+            raise Fail(f"unfinished tasks would be archived: {', '.join(left)}. "
+                       "Pass --force to archive them anyway")
+        info = cycle_info(root)
+        epics = [int(str(e["id"])[1:]) for e in load_epics(root)
+                 if re.fullmatch(r"E\d{2}", str(e.get("id")))]
+        plan = {"cycle": info["cycle"],
+                "committed": any(t.get("status") == "committed" for t in tasks),
+                "first_epic": max(epics + [info["first_epic"] - 1]) + 1}
+        partial = st / "archive" / f"{plan['cycle']:03d}.partial"
+        partial.mkdir(parents=True)
+        (partial / "new-cycle.json").write_text(json.dumps(plan) + "\n", encoding="utf-8")
+    final = st / "archive" / f"{plan['cycle']:03d}"
+    if final.exists():
+        raise Fail(f"{relpath(root, final)} already exists")
+    names = ["BRIEF.md", "review", "HANDOFF.md", "BLOCKED.md", "VERIFY.md", "specs", "pr", "gates"]
+    if plan["committed"]:
         names += ["orientation", "ORIENTATION.md"]
     if args.mode == "research":
         names.append("research")
     moved = []
     for name in names:
-        if (st / name).exists():
-            shutil.move(str(st / name), str(archive / name))
+        if (st / name).exists() and not (partial / name).exists():
+            shutil.move(str(st / name), str(partial / name))
             moved.append(name)
-    (st / "specs").mkdir()
-    shutil.copyfile(KIT / "templates" / "BRIEF.md", st / "BRIEF.md")
+    (st / "specs").mkdir(exist_ok=True)
+    if not (st / "BRIEF.md").exists():
+        shutil.copyfile(KIT / "templates" / "BRIEF.md", st / "BRIEF.md")
     config = st / "config.toml"
     text = config.read_text(encoding="utf-8")
     text, count = re.subn(r'^mode\s*=\s*"[^"]*"', f'mode = "{args.mode}"', text, count=1,
@@ -2860,18 +3049,21 @@ def cmd_new_cycle(args: argparse.Namespace) -> int:
         lines = followups.read_text(encoding="utf-8").splitlines()
         closed = [line for line in lines if re.match(r"^- \[[x-]\]", line)]
         if closed:
-            (archive / "FOLLOWUPS.md").write_text(
-                "# Closed follow-ups\n\n" + "\n".join(closed) + "\n", encoding="utf-8")
+            archived = partial / "FOLLOWUPS.md"
+            head = archived.read_text(encoding="utf-8") if archived.is_file() else "# Closed follow-ups\n\n"
+            archived.write_text(head + "\n".join(closed) + "\n", encoding="utf-8")
             kept = [line for line in lines if not re.match(r"^- \[[x-]\]", line)]
             followups.write_text("\n".join(kept).rstrip() + "\n", encoding="utf-8")
     shutil.rmtree(scratch_dir(root), ignore_errors=True)
-    nxt = {"cycle": info["cycle"] + 1, "first_epic": max(epics + [info["first_epic"] - 1]) + 1}
+    nxt = {"cycle": plan["cycle"] + 1, "first_epic": plan["first_epic"]}
     (st / "cycle.json").write_text(json.dumps(nxt, indent=2) + "\n", encoding="utf-8")
-    print(f"archived: {relpath(root, archive)} ({', '.join(moved) or 'nothing'})")
+    (partial / "new-cycle.json").unlink()
+    os.replace(partial, final)
+    print(f"archived: {relpath(root, final)} ({', '.join(moved) or 'nothing more'})")
     if closed:
         print(f"moved {len(closed)} closed follow-ups to the archive. Open ones stay")
     print(f"cycle: {nxt['cycle']}  mode: {args.mode}  first epic: E{nxt['first_epic']:02d}")
-    if not committed and ((st / "orientation").is_dir() or (st / "ORIENTATION.md").is_file()):
+    if not plan["committed"] and ((st / "orientation").is_dir() or (st / "ORIENTATION.md").is_file()):
         print("kept orientation/: the archived cycle committed no code")
     return 0
 
@@ -2989,6 +3181,10 @@ def cmd_check_install(args: argparse.Namespace) -> int:
                     problems.append(f"{doc.relative_to(skills)}: missing $KIT/{target}")
         if "sdlc-kit/" in text:
             problems.append(f"{doc.relative_to(skills)}: stale sdlc-kit/ path")
+    for needed in ("references/roles.md", "references/style.md", "templates/config.toml",
+                   "templates/BRIEF.md"):
+        if not (kit / needed).is_file():
+            problems.append(f"sdlc/{needed} is missing, and the CLI reads it at runtime")
     cli = kit / "bin" / "sdlc"
     if not cli.is_file() or not os.access(cli, os.X_OK):
         problems.append("sdlc/bin/sdlc is missing or not executable")
@@ -3090,6 +3286,10 @@ def main() -> int:
         return args.func(args)
     except Fail as exc:
         print(f"sdlc: error: {exc}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError) as exc:
+        print(f"sdlc: error: unexpected {type(exc).__name__}: {exc}. This is a bug in sdlc or a "
+              "corrupt file under .sdlc/", file=sys.stderr)
         return 2
 
 

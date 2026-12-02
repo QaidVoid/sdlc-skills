@@ -7,7 +7,8 @@ thing, once, and stop.
 
 `sdlc check-report` enforces the banned phrases, punctuation, and length
 limits below on every prose field and report body. `sdlc lint-prose <file>`
-enforces them on any Markdown file. Text inside backticks and code blocks is
+checks any Markdown file for the banned phrases, punctuation, and sentence
+length. The field limits apply only to report fields. Text inside backticks and code blocks is
 never checked, so put code, paths, and commands in backticks.
 
 ## Rules

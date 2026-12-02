@@ -255,13 +255,15 @@ lifecycle:
 + A verifier checks every report that has a real finding.
 + `sdlc reconcile` validates everything and decides the verdict.
 
-There are five kinds of run.
+There are seven kinds of run.
 
 #table(
   columns: (auto, auto, auto, 1fr),
   [Kind], [Skill], [Loop], [Subject],
   [`O`], [sdlc-orient], [research], [the whole repository],
   [`R`], [sdlc-review], [research], [the repository, a path set, or changes since a revision],
+  [`E`], [sdlc-research], [research], [the evidence for a decision, with URLs allowed],
+  [`D`], [sdlc-research], [fix], [the decision dossier: options, roadmap, spikes],
   [`S`], [sdlc-spec-review], [fix], [one epic's spec files],
   [`T`], [sdlc-task], [fix], [the working-copy change of one task],
   [`X`], [sdlc-close], [fix], [everything an epic changed since it started],
@@ -1063,6 +1065,11 @@ action.
   [`model must be ...`], [The report was written by, or labeled with, the wrong model. Use the model `snapshot` assigned.],
   [`... is not a role instance in roles.txt`], [With an ensemble, reports go to `<role>@<model>.md`. Use the file name the message suggests.],
   [`jj snapshot.auto-track is ...`], [Track new files with `jj file track` before each snapshot.],
+  [`... changed after its package-manager command`], [A manifest was edited by hand after `sdlc run --dep`. Undo the edit and add the dependency with the package manager.],
+  [`... re-froze tests without an upheld test dispute`], [Frozen tests change only after the arbiter upholds a `test_disputes` entry.],
+  [`only sdlc record-commit marks a task committed`], [Commit with the command `check-commit` prints, then run `record-commit`.],
+  [`the commit holds files that were never reviewed`], [Undo the commit and commit only the reviewed paths, as `check-commit` printed them.],
+  [`the tree changed after the snapshot`], [Something edited files after the round froze. Start the next round from the current tree.],
   [`"..." is filler or vague`], [Replace the phrase with the specific fact. Put code in backticks.],
   [`replace the semicolon with two sentences`], [Split the sentence. Dashes get the same message.],
   [`N words, the limit is M`], [Shorten the field. Long reasoning goes in the report body.],

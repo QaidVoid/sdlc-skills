@@ -20,8 +20,10 @@ mode = "build"
 build = []
 test = []
 verify = []
-# Tool keys. test_focused runs only the named tests; {filter} is replaced
-# with a shell-quoted filter. It powers the red-green and flaky checks.
+# Tool keys. test_focused runs only the named tests. {filter} is replaced
+# with a shell-quoted filter, so keep it outside quotes in the command. A
+# filter may hold letters, digits, spaces, and _ : . / [ ] * = , - only.
+# It powers the red-green and flaky checks.
 # Example for cargo: "cargo test --all-targets -- {filter}"
 test_focused = ""
 # Optional mutation testing over changed code, read by the tests critic.

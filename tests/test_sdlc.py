@@ -413,7 +413,7 @@ class JjFlow(unittest.TestCase):
             p.clean_critic(rnd, role)
         p.sdlc("reconcile", str(rnd))
         out = p.sdlc("check-commit", "E01-T01", code=1)
-        self.assertIn("without an `sdlc run --dep` receipt", out)
+        self.assertIn("changed without an `sdlc run --dep` command that recorded it", out)
         p.sdlc("run", str(rnd / "deps"), "--dep", "true add nom")
         p.sdlc("check-commit", "E01-T01")
         out = p.sdlc("run", str(rnd / "deps"), "--dep", "true add nom; rm -rf /", code=2)
@@ -697,6 +697,223 @@ class Engineering(unittest.TestCase):
         p = self.p
         shutil.copyfile(TEMPLATE.parent / "BRIEF.md", p.root / ".sdlc/BRIEF.md")
         self.assertEqual(p.field(p.sdlc("status"), "phase"), "brief")
+
+
+class Hardening(unittest.TestCase):
+    """Regression tests for the defects the multi-model self-review confirmed."""
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def snapped(self, buggy: bool = False) -> Path:
+        rnd = self.p.build_round_one(buggy=buggy)
+        self.p.sdlc("snapshot", str(rnd))
+        self.p.gate(rnd)
+        return rnd
+
+    def complete(self, rnd: Path) -> None:
+        for role in ("correctness", "tests", "standards", "design"):
+            self.p.clean_critic(rnd, role)
+        self.assertEqual(self.p.field(self.p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+
+    def test_blocked_verifier_without_verdicts_needs_the_user(self) -> None:
+        p = self.p
+        rnd = self.snapped(buggy=True)
+        p.report(rnd, "correctness", "critic", "FINDINGS", coverage={"paths": ["."], "dimensions": ["d"]},
+                 findings=[{"id": "F001", "severity": "major", "claim": "c", "ref": "src/lib.py:6",
+                            "quote": "return items[len(items)]", "impact": "i", "fix": "f"}])
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        p.report(rnd, "v-correctness", "verifier", "BLOCKED", notes="Needs the spec.")
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "NEEDS_USER")
+
+    def test_corrupt_state_fails_cleanly(self) -> None:
+        p = self.p
+        rnd = self.snapped()
+        (rnd.parent / "run.json").write_text("{not json")
+        out = p.sdlc("reconcile", str(rnd), code=2)
+        self.assertIn("cannot read", out)
+        self.assertNotIn("Traceback", out)
+        (p.root / ".sdlc/cycle.json").write_text("[]")
+        self.assertIn("expected a JSON object", p.sdlc("status", code=2))
+
+    def test_set_cannot_mark_a_task_committed(self) -> None:
+        p = self.p
+        p.spec()
+        self.assertIn("only `sdlc record-commit`", p.sdlc("set", "E01-T01", "status=committed", code=2))
+        self.assertIn("only `sdlc record-commit`", p.sdlc("set", "E01-T01", "commit=abc", code=2))
+        self.assertIn("not valid YAML", p.sdlc("set", "E01-T01", "depends_on=[a", code=2))
+
+    def test_invalid_evidence_reruns_before_arbitration(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.report(rnd, "builder", "builder", "COMPLETE", model=None,
+                 test_disputes=[{"path": "tests/feature.txt", "reason": "contradicts the spec"}])
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "CLEAN", findings=[], coverage={"paths": ["."], "dimensions": ["d"]},
+                 checks=["/etc/passwd"])
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "RERUN")
+        self.assertIn("relative to the project", out)
+
+    def test_reconcile_needs_a_snapshot(self) -> None:
+        p = self.p
+        rnd = p.start_task()
+        (rnd / "checks").mkdir()
+        self.assertIn("no snapshot", p.sdlc("reconcile", str(rnd), code=2))
+
+    def test_interrupted_snapshot_can_be_retried_and_deletions_count(self) -> None:
+        p = self.p
+        rnd = p.start_task()
+        (p.root / "README.md").unlink()
+        (rnd / "subject.txt").write_text("stale\n")
+        (rnd / "snapshot.json.partial").write_text("{}")
+        out = p.sdlc("snapshot", str(rnd))
+        self.assertIn("subject: 0 files", out)
+        self.assertEqual(json.loads((rnd / "snapshot.json").read_text())["changed"], ["README.md"])
+
+    def test_commands_that_rewrite_reviewed_files_fail_the_round(self) -> None:
+        p = self.p
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace(
+            "[commands]\n", "[commands]\nfmt = \"sh -c 'test ! -f .sdlc/FMT || echo formatted >> src/lib.py'\"\n", 1))
+        rnd = self.snapped()
+        p.write(".sdlc/FMT", "")
+        out = p.sdlc("run", str(rnd / "checks"), "fmt", code=2)
+        self.assertIn("modified reviewed files", out)
+        receipt = json.loads((rnd / "checks/fmt-1.receipt.json").read_text())
+        self.assertEqual(receipt["drift"], ["src/lib.py"])
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "REWORK")
+        self.assertIn("drift#tree", p.field(out, "open"))
+
+    def test_filters_and_denied_dependencies_are_refused(self) -> None:
+        p = self.p
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace("deny = []", 'deny = ["leftpad"]'))
+        rnd = p.start_task()
+        self.assertIn("a filter may hold", p.sdlc("run", str(rnd / "red"), "test_focused", "--filter",
+                                                  "x'; touch pwned; '", code=2))
+        self.assertIn("deny forbids: leftpad", p.sdlc("run", str(rnd / "deps"), "--dep",
+                                                      "true add leftpad@1.0", code=2))
+
+    def test_manifest_edited_after_its_package_manager_command_is_refused(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.write("Cargo.toml", "[package]\nname = 'x'\n")
+        p.sdlc("run", str(rnd / "deps"), "--dep", "true add nom")
+        p.sdlc("run", str(rnd / "deps"), "--dep", "true add serde")
+        self.assertTrue((rnd / "deps/dependency-2.receipt.json").is_file())
+        p.write("Cargo.toml", "[package]\nname = 'x'\n[dependencies]\nhand = '1'\n")
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        for role in ("correctness", "tests", "standards", "design", "supply"):
+            p.clean_critic(rnd, role)
+        p.sdlc("reconcile", str(rnd))
+        out = p.sdlc("check-commit", "E01-T01", code=1)
+        self.assertIn("Cargo.toml changed after its package-manager command", out)
+
+    def test_frozen_tests_red_runs_and_extra_commit_files(self) -> None:
+        p = self.p
+        rnd = self.snapped()
+        self.complete(rnd)
+        frozen = rnd / "tests.sha256"
+        self.assertIn("frozen files unchanged", p.sdlc("freeze", "--check", str(frozen)))
+        self.assertIn("manifest not found", p.sdlc("freeze", "--check", str(rnd / "nope.sha256"), code=2))
+        p.write("tests/feature.txt", "edited\n")
+        self.assertIn("frozen files changed", p.sdlc("freeze", "--check", str(frozen), code=1))
+        p.write("tests/feature.txt", "feature_x returns 1\n")
+        for receipt in (rnd / "red").glob("*.receipt.json"):
+            receipt.write_text(json.dumps({"key": "test_focused", "exit_code": 1}))
+        self.assertIn("no failing red run recorded", p.sdlc("check-commit", "E01-T01", code=1))
+
+    def test_record_commit_refuses_unreviewed_files(self) -> None:
+        p = self.p
+        rnd = self.snapped()
+        self.complete(rnd)
+        p.sdlc("set", "E01-T01", "status=clean")
+        p.write("README.md", "sneaked in\n")
+        p.sh("jj", "commit", "-m", "feat(core): add feature function")
+        out = p.sdlc("record-commit", "E01-T01", code=1)
+        self.assertIn("never reviewed: README.md", out)
+
+    def test_advisory_keys_come_from_receipts_not_frontmatter(self) -> None:
+        p = self.p
+        p.spec()
+        p.sdlc("set", "E01", "status=clean")
+        p.sdlc("gates")
+        verify = p.root / ".sdlc/VERIFY.md"
+        verify.write_text(verify.read_text().replace("advisory: []", "advisory:\n- test"))
+        rnd = p.root / p.field(p.sdlc("new-run", "T", "--task", "E01-T01"), "round")
+        p.write("src/lib.py", "x = 1\n")
+        p.write(".sdlc/FAIL", "")
+        p.sdlc("snapshot", str(rnd))
+        p.sdlc("run", str(rnd / "checks"), "test", code=1)
+        self.assertIn("gate#test-1", p.field(p.sdlc("reconcile", str(rnd)), "open"))
+
+    def test_new_cycle_resumes_after_an_interruption(self) -> None:
+        p = self.p
+        partial = p.root / ".sdlc/archive/001.partial"
+        partial.mkdir(parents=True)
+        (partial / "new-cycle.json").write_text(json.dumps({"cycle": 1, "committed": False, "first_epic": 1}))
+        shutil.move(str(p.root / ".sdlc/BRIEF.md"), str(partial / "BRIEF.md"))
+        out = p.sdlc("new-cycle", "--mode", "build")
+        self.assertIn("resuming", out)
+        self.assertTrue((p.root / ".sdlc/archive/001/BRIEF.md").is_file())
+        self.assertFalse(partial.exists())
+        self.assertIn("cycle: 2", p.sdlc("status"))
+
+    def test_spec_review_subject_follows_new_files(self) -> None:
+        p = self.p
+        p.spec()
+        rnd = p.root / p.field(p.sdlc("new-run", "S", "--epic", "E01"), "round")
+        p.write(".sdlc/specs/E01-core/STORY-02-more.md", "---\nid: E01-S02\n---\n# More\n")
+        p.sdlc("snapshot", str(rnd))
+        self.assertIn(".sdlc/specs/E01-core/STORY-02-more.md", (rnd / "subject.txt").read_text())
+
+    def test_publish_needs_a_command_and_records_a_receipt(self) -> None:
+        p = self.p
+        self.assertIn("[pr] publish is empty", p.sdlc("run", str(p.root / ".sdlc/pr/publish"), "--publish", code=2))
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('publish = ""', 'publish = "echo https://example.com/pr/1"'))
+        out = p.sdlc("run", str(p.root / ".sdlc/pr/publish"), "--publish")
+        self.assertIn("log .sdlc/pr/publish/publish-1.log", out)
+        self.assertIn("example.com/pr/1", (p.root / ".sdlc/pr/publish/publish-1.log").read_text())
+
+    def test_blocked_report_findings_are_still_validated(self) -> None:
+        p = self.p
+        rnd = self.snapped()
+        path = p.report(rnd, "correctness", "critic", "BLOCKED", notes="Needs the spec.",
+                        findings=[{"id": "F001", "severity": "major", "claim": "c", "ref": "src/lib.py:1",
+                                   "quote": "not on that line", "impact": "i", "fix": "f"}])
+        self.assertIn("quote does not match", p.sdlc("check-report", str(path), code=1))
+
+    def test_close_run_reviews_everything_since_the_epic_started(self) -> None:
+        p = self.p
+        rnd = self.snapped()
+        self.complete(rnd)
+        p.sdlc("set", "E01-T01", "status=clean")
+        p.sh("sh", "-c", p.field(p.sdlc("check-commit", "E01-T01"), "commit"))
+        p.sdlc("record-commit", "E01-T01")
+        close = p.root / p.field(p.sdlc("new-run", "X", "--epic", "E01"), "round")
+        out = p.sdlc("snapshot", str(close))
+        self.assertEqual(sorted((close / "subject.txt").read_text().split()), ["src/lib.py", "tests/feature.txt"])
+        self.assertIn("integration", p.field(out, "roles"))
+
+    def test_install_check_catches_missing_runtime_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for skill in CLI.parents[2].glob("sdlc*"):
+                if skill.is_dir():
+                    shutil.copytree(skill, Path(tmp) / skill.name)
+            (Path(tmp) / "sdlc/references/style.md").unlink()
+            proc = subprocess.run(["python3", str(Path(tmp) / "sdlc/bin/sdlc"), "check-install", tmp],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("style.md is missing", proc.stdout)
 
 
 class Snapshots(unittest.TestCase):
@@ -1199,7 +1416,8 @@ class Cycles(unittest.TestCase):
         self.assertIn("in progress", p.sdlc("new-cycle", "--mode", "build", code=2))
         p.sdlc("set", "E01-T01", "status=queued")
         self.assertIn("--force", p.sdlc("new-cycle", "--mode", "build", code=2))
-        p.sdlc("set", "E01-T01", "status=committed")
+        task = p.root / ".sdlc/specs/E01-core/TASK-01-feature.md"
+        task.write_text(task.read_text().replace("status: queued", "status: committed"))
         p.sdlc("set", "E01", "status=done")
         p.write(".sdlc/review/INDEX.md", "# Review\n\nAll good.\n")
         p.write(".sdlc/FOLLOWUPS.md", "# Follow-ups\n- [ ] open item\n- [x] E01-T02 fixed item\n"
