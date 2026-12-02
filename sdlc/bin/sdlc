@@ -1064,6 +1064,9 @@ def cmd_status(args: argparse.Namespace) -> int:
     authors = set(model_list(cfg, "critic")) | set(model_list(cfg, "adversary"))
     if any(all(v == a for v in verifiers) for a in authors):
         warnings.append("a critic model has no different verifier model. Their misses will correlate")
+    for group in ("author", "prototyper"):
+        if len(model_list(cfg, group)) > 1:
+            warnings.append(f"[models] {group} takes one model. Only the first is used")
     if vcs == "none":
         warnings.append("no VCS: task, commit, and close phases cannot run")
     if phase in ("done", "blocked") and scratch_dir(root).is_dir() and any(scratch_dir(root).iterdir()):

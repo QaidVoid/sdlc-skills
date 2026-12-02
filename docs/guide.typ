@@ -413,6 +413,7 @@ test_author = "model-c"
   [`critic`, `adversary`], [ensemble], [Every role runs once per model. Three models give three independent `correctness` reports, and so on for every critic, scout, and researcher.],
   [`verifier`], [pool], [Each report is verified by the first listed model that differs from the model that wrote it.],
   [`builder`, `test_author`, `arbiter`], [rotation], [Round 1 uses the first model, round 2 the second, and so on. A rework round that is stuck gets a fresh model.],
+  [`author`, `prototyper`], [one model], [`author` writes specs, plans, and the research dossier. `prototyper` builds spikes. Each writes one thing, so the critics that review it supply the multi-model check.],
 )
 
 With the example above, a low-risk task round runs nine critic reports:

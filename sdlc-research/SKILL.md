@@ -56,7 +56,7 @@ before estimating it. Skip spikes only for options that need no new code,
 such as doing nothing.
 
 1. Run `$SDLC spike <name>` for a disposable checkout under `.sdlc/tmp/`.
-2. Spawn a `prototyper` with the checkout path. It ports one representative
+2. Spawn a `prototyper` on the `prototyper` model, with the checkout path. It ports one representative
    module, chosen so that the result says something about the whole: a hot
    path, a module with typical coupling, or the hardest interop boundary.
 3. It writes `.sdlc/research/spikes/<name>.md`: what it ported, how long it
@@ -68,7 +68,8 @@ such as doing nothing.
 
 ## 4. Write the dossier
 
-Spawn a `decision-architect` with the evidence and the spike reports. It
+Spawn a `decision-architect` on the `author` model, with the evidence and
+the spike reports. It
 writes two files from `$KIT/references/templates.md`.
 
 `.sdlc/research/OPTIONS.md` compares the options. Always include doing

@@ -26,6 +26,10 @@ the harness default.
 - `builder`, `test_author`, and `arbiter` rotate through their list by round
   number. `sdlc new-run` and `sdlc new-round` print the builder and test
   author models, and `snapshot` prints the arbiter model.
+- `author` and `prototyper` take one model. Each writes one document or one
+  spike, so an ensemble has nothing to compare. The critics and verifiers
+  that review their work give the multi-model check. `sdlc status` warns
+  when either holds a list.
 
 Every report carries a `model` key with its assigned model when one is set,
 and the validator checks it.
@@ -38,6 +42,8 @@ and the validator checks it.
 | adversary | adversary |
 | verifier | every `v-<role>` |
 | arbiter | arbiter |
+| author | spec authors, `perf-architect`, `migration-architect`, `docs-architect`, `decision-architect` |
+| prototyper | prototyper |
 
 ## Orientation scouts
 

@@ -938,6 +938,19 @@ schema: sdlc-roadmap/1
         self.assertNotIn("sdlc-spike-lexer", p.sh("jj", "workspace", "list").stdout)
 
 
+class SingleModelGroups(unittest.TestCase):
+    def test_author_and_prototyper_warn_on_lists(self) -> None:
+        p = Project("jj")
+        try:
+            config = p.root / ".sdlc/config.toml"
+            config.write_text(config.read_text().replace('author = ""', 'author = ["a", "b"]'))
+            out = p.sdlc("status")
+            self.assertIn("[models] author takes one model", out)
+            self.assertNotIn("[models] prototyper", out)
+        finally:
+            p.close()
+
+
 class Cycles(unittest.TestCase):
     def setUp(self) -> None:
         self.p = Project("jj")

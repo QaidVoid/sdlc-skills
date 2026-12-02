@@ -32,9 +32,9 @@ in `.sdlc/HANDOFF.md`. `$SDLC` means `python3 $KIT/bin/sdlc`.
 ## 2. Draft in parallel at real seams
 
 Use `$KIT/references/templates.md` for every file. Spawn agents in parallel
-only where their output paths are disjoint. Each gets the project root,
-`$KIT`, the source files, its exact output paths, the template, and the code
-rules in `gates.md`.
+only where their output paths are disjoint, on the `author` model from
+`[models]`. Each gets the project root, `$KIT`, the source files, its exact
+output paths, the template, and the engineering standard in `gates.md`.
 
 0. `perf-architect`, in rewrite mode or when the brief sets performance
    targets, runs first and alone. It measures the reference, sets stretch

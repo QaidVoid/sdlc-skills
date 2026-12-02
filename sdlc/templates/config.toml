@@ -74,6 +74,8 @@ high = ["correctness", "security", "tests", "standards", "design", "perf", "inte
 #   differs from the model that wrote it.
 # builder, test_author, arbiter: a list rotates by round, so a rework round
 #   that is stuck gets a fresh model.
+# author, prototyper: one model. author writes specs, plans, and the research
+#   dossier. prototyper builds research spikes.
 # Example: critic = ["model-a", "model-b", "model-c"]
 builder = ""
 test_author = ""
@@ -81,6 +83,8 @@ critic = ""
 adversary = ""
 verifier = ""
 arbiter = ""
+author = ""
+prototyper = ""
 
 [harness]
 max_concurrent = 6
