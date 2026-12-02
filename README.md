@@ -155,3 +155,7 @@ python3 -m unittest discover -s tests -v
 
 The tests drive `sdlc/bin/sdlc` end to end in throwaway jj and git
 repositories.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
