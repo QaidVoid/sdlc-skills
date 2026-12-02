@@ -36,15 +36,12 @@ in `.sdlc/HANDOFF.md`. `$SDLC` means `python3 $KIT/bin/sdlc`.
 
 ## 2. Publish only on request
 
-Publish only when all of these hold:
+You never run the publishing command. When the user asks in this session
+to publish a draft:
 
-1. The user explicitly asked in this session to publish this draft.
-2. `[pr] publish` holds the exact command. If it is empty, ask the user for
-   it. Never build one from memory.
-3. The user confirmed the command may push or mutate a remote.
-
-Run `$SDLC run .sdlc/pr/publish --publish`. Read the log it names in full,
-extract the PR URL, then run `$SDLC set <draft> status=open url=<url>`.
-
-Stop and ask when the task is not committed, the command is missing, or
-authorization is unclear.
+1. Check that every task the draft covers is committed.
+2. Print `[pr] publish` exactly as configured, and tell the user to run it
+   themselves, for example with `!` in the harness. If it is empty, ask
+   the user for their command. Never build one from memory.
+3. When the user reports the PR URL, run
+   `$SDLC set <draft> status=open url=<url>`.

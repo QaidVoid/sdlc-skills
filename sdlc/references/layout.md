@@ -37,7 +37,7 @@ snapshot never sees the rest.
           tests.sha256      frozen test files
           deps/             dependency receipts
           builder.md
-          snapshot.json     base revision, working-copy changes, hashes of changed files
+          snapshot.json     base revision, changes, hashes, frozen verdict settings
           subject.txt       files under review
           roles.txt         role instances to spawn
           assign.json       model and verifier model per instance

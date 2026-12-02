@@ -1,0 +1,16 @@
+# Grants an agent needs to work under `sdlc notary`. Merge them into the
+# bailey config you run the agent with, next to its own grants.
+#
+# The agent reads the notary's public key and served folders, and talks to
+# its socket. The private key is never granted. Keep the skill pack and each
+# project's .sdlc/config.toml read-only, or the agent could change the checks.
+
+[filesystem]
+read = [
+    "~/.local/state/sdlc/notary/allowed_signers",
+    "~/.local/state/sdlc/notary/roots",
+]
+connect = ["~/.local/state/sdlc/notary/notary.sock"]
+# Replace these with your skill directory and project:
+# read = ["~/.config/kage/skills"]
+# read_only = ["/path/to/project/.sdlc/config.toml"]

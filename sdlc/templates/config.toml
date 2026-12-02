@@ -41,6 +41,10 @@ size = ""
 
 [run]
 timeout_s = 1800
+# Commands see PATH, HOME, locale, and common toolchain variables only. Name
+# any other variable they need here. Globs work, such as "NPM_*". Values of
+# passed variables that look secret are masked in logs.
+env_pass = []
 # How many times new tests run after implementation. 1 disables the check.
 flaky_runs = 3
 
@@ -98,7 +102,7 @@ max_depth = 2
 [pr]
 # none | per_task | per_epic. Cadence decides when drafts are written.
 cadence = "none"
-# Exact publishing command. It runs only on an explicit request in the session.
+# Publishing command. Agents never run it. sdlc-pr hands it to you to run.
 publish = ""
 
 [docs]

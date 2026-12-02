@@ -6,8 +6,11 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 import subprocess
+import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from pathlib import Path
@@ -875,14 +878,67 @@ class Hardening(unittest.TestCase):
         p.sdlc("snapshot", str(rnd))
         self.assertIn(".sdlc/specs/E01-core/STORY-02-more.md", (rnd / "subject.txt").read_text())
 
-    def test_publish_needs_a_command_and_records_a_receipt(self) -> None:
+    def test_agents_cannot_publish(self) -> None:
+        self.assertIn("unrecognized arguments: --publish",
+                      self.p.sdlc("run", str(self.p.root / ".sdlc/pr/publish"), "--publish", code=2))
+
+    def test_verdict_settings_are_frozen_at_the_snapshot(self) -> None:
         p = self.p
-        self.assertIn("[pr] publish is empty", p.sdlc("run", str(p.root / ".sdlc/pr/publish"), "--publish", code=2))
+        rnd = self.snapped(buggy=True)
+        p.report(rnd, "correctness", "critic", "FINDINGS", coverage={"paths": ["."], "dimensions": ["d"]},
+                 findings=[{"id": "F001", "severity": "major", "claim": "c", "ref": "src/lib.py:6",
+                            "quote": "return items[len(items)]", "impact": "i", "fix": "f"}])
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "r"}])
         config = p.root / ".sdlc/config.toml"
-        config.write_text(config.read_text().replace('publish = ""', 'publish = "echo https://example.com/pr/1"'))
-        out = p.sdlc("run", str(p.root / ".sdlc/pr/publish"), "--publish")
-        self.assertIn("log .sdlc/pr/publish/publish-1.log", out)
-        self.assertIn("example.com/pr/1", (p.root / ".sdlc/pr/publish/publish-1.log").read_text())
+        config.write_text(config.read_text().replace('block_on = ["critical", "major"]', 'block_on = ["critical"]'))
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "REWORK")
+        config.write_text(config.read_text().replace('block_on = ["critical"]', 'block_on = ["severe"]'))
+        rnd2 = p.root / p.field(p.sdlc("new-round", str(rnd.parent)), "round")
+        self.assertIn("block_on must list severities", p.sdlc("snapshot", str(rnd2), code=2))
+        self.assertFalse((rnd2 / "snapshot.json").exists())
+
+    def test_commands_get_an_allowlisted_environment_with_secrets_masked(self) -> None:
+        p = self.p
+        p.env.update(SDLC_TEST_TOKEN="hunter2secret", SDLC_TEST_PLAIN="visible", OTHER_VAR="leaked")
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace(
+            "[commands]\n", '[commands]\nenvdump = "echo T=$SDLC_TEST_TOKEN P=$SDLC_TEST_PLAIN O=${OTHER_VAR:-unset}"\n', 1)
+            .replace("env_pass = []", 'env_pass = ["SDLC_TEST_*"]'))
+        p.sdlc("run", str(p.root / ".sdlc/envcheck"), "envdump")
+        log = (p.root / ".sdlc/envcheck/envdump-1.log").read_text()
+        self.assertEqual(log.strip(), "T=[masked] P=visible O=unset")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "the subreaper is Linux only")
+    def test_processes_a_command_leaves_behind_are_stopped(self) -> None:
+        p = self.p
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace(
+            "[commands]\n", '[commands]\nleak = "setsid sleep 317 & sleep 318 & echo started"\n', 1))
+        out = p.sdlc("run", str(p.root / ".sdlc/leak"), "leak")
+        self.assertIn("stopped 2 processes", out)
+        self.assertEqual(json.loads((p.root / ".sdlc/leak/leak-1.receipt.json").read_text())["orphans"], 2)
+        alive = [d for d in Path("/proc").iterdir() if d.name.isdigit()
+                 and (d / "cmdline").exists() and b"sleep\x0031" in (d / "cmdline").read_bytes()]
+        self.assertEqual(alive, [])
+
+    def test_citations_survive_a_git_commit(self) -> None:
+        p = Project("git")
+        try:
+            rnd = p.build_round_one(buggy=True)
+            p.sdlc("snapshot", str(rnd))
+            p.sh("git", "add", "-A")
+            p.sh("git", "commit", "-qm", "chore: move the base")
+            p.write("README.md", "rewritten\n")
+            path = p.report(rnd, "correctness", "critic", "FINDINGS", coverage={"paths": ["."], "dimensions": ["d"]},
+                            findings=[{"id": "F001", "severity": "minor", "claim": "c", "ref": "README.md:1",
+                                       "quote": "project", "impact": "i", "fix": "f"}])
+            self.assertIn("PASS", p.sdlc("check-report", str(path)))
+        finally:
+            p.close()
+
 
     def test_blocked_report_findings_are_still_validated(self) -> None:
         p = self.p
@@ -916,6 +972,83 @@ class Hardening(unittest.TestCase):
             self.assertIn("style.md is missing", proc.stdout)
 
 
+class Notary(unittest.TestCase):
+    """The notary signs receipts for commands it ran, and every check demands the signature."""
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+        self.home = self.p.root.parent / "notary"
+        self.p.env["SDLC_NOTARY_DIR"] = str(self.home)
+        self.server: subprocess.Popen | None = None
+
+    def tearDown(self) -> None:
+        self.stop()
+        self.p.close()
+
+    def start(self) -> None:
+        self.server = subprocess.Popen(["python3", str(CLI), "notary", str(self.p.root), "--sandbox", "none"],
+                                       env=self.p.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for _ in range(200):
+            if (self.home / "notary.sock").exists():
+                return
+            time.sleep(0.05)
+        self.fail(f"the notary did not start: {self.server.stdout.read().decode()}")
+
+    def stop(self) -> None:
+        if self.server is not None:
+            self.server.terminate()
+            self.server.wait()
+            self.server.stdout.close()
+            self.server = None
+
+    def test_receipts_need_the_notary_signature(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.sdlc("snapshot", str(rnd))
+        self.start()
+        p.gate(rnd)
+        receipt = rnd / "checks/test-1.receipt.json"
+        self.assertTrue(receipt.with_name("test-1.receipt.json.sig").is_file())
+        for role in ("correctness", "tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+
+        data = json.loads(receipt.read_text())
+        receipt.write_text(json.dumps(dict(data, duration_s=0.5), indent=2) + "\n")
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "RERUN")
+        self.assertIn("signature does not match", out)
+        receipt.with_name("test-1.receipt.json.sig").unlink()
+        self.assertIn("not signed by the notary", p.sdlc("reconcile", str(rnd)))
+
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace("[commands]\n", "[commands]\nextra = \"true\"\n", 1))
+        self.assertIn("restart it to accept the change", p.sdlc("run", str(rnd / "checks"), "test", code=2))
+        self.stop()
+        self.assertFalse((self.home / "notary.sock").exists())
+        self.assertIn("the notary is not running", p.sdlc("run", str(rnd / "checks"), "test", code=2))
+        p.sdlc("notary", str(p.root), "--forget")
+        p.sdlc("run", str(rnd / "checks"), "test")
+        self.assertFalse((rnd / "checks/test-1.receipt.json.sig").exists())
+
+    def test_runner_refuses_other_commands_and_projects(self) -> None:
+        p = self.p
+        self.start()
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        conn.connect(str(self.home / "notary.sock"))
+        with conn, conn.makefile("rwb") as stream:
+            stream.write(json.dumps({"root": str(p.root), "cwd": str(p.root),
+                                     "argv": ["set", "E01-T01", "status=committed", "--root", str(p.root)]}).encode() + b"\n")
+            stream.flush()
+            self.assertIn("only `sdlc run` and `sdlc gates`", stream.readline().decode())
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        conn.connect(str(self.home / "notary.sock"))
+        with conn, conn.makefile("rwb") as stream:
+            stream.write(json.dumps({"root": "/", "cwd": "/", "argv": ["gates", "--root", "/"]}).encode() + b"\n")
+            stream.flush()
+            self.assertIn("is not served", stream.readline().decode())
+
+
 class Snapshots(unittest.TestCase):
     def setUp(self) -> None:
         self.p = Project("jj")
@@ -944,7 +1077,10 @@ class Snapshots(unittest.TestCase):
         self.assertIn("not in the round snapshot", cite(".sdlc/notes.md:1", "scratch"))
         p.sh("jj", "describe", "-m", "chore: move the base")
         p.sh("jj", "new")
-        self.assertIn("base revision moved", cite("README.md:1", "project"))
+        p.write("README.md", "rewritten\n")
+        self.assertIn("PASS", cite("README.md:1", "project"))
+        self.assertIn("quote does not match", cite("README.md:1", "rewritten"))
+        self.assertIn("PASS", cite("src/lib.py:6", "return items[len(items)]"))
 
 
 class Legacy(unittest.TestCase):
@@ -1060,6 +1196,25 @@ class ReviewReport(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.p.close()
+
+    def test_research_round_survives_a_commit(self) -> None:
+        p = self.p
+        rnd = p.root / p.field(p.sdlc("new-run", "R", "--slug", "full"), "round")
+        p.write("src/extra.py", "x = 1\n")
+        p.sdlc("snapshot", str(rnd))
+        p.sh("jj", "commit", "-m", "feat: add extra")
+        p.write("src/lib.py", "changed\n")
+        cover = {"paths": ["src/"], "dimensions": ["d"]}
+        finding = {"id": "F001", "severity": "major", "claim": "Base returns the wrong value.",
+                   "ref": "src/lib.py:2", "quote": "return 0", "impact": "Callers break.", "fix": "Return 1."}
+        p.report(rnd, "sentinel", "researcher", "COMPLETE", coverage=cover, findings=[finding])
+        p.report(rnd, "bugcatcher", "researcher", "COMPLETE", coverage=cover, findings=[])
+        p.report(rnd, "v-sentinel", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "Line 2 returns 0."}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+        p.write("src/extra.py", "x = 2\n")
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "NEEDS_USER")
 
     def test_review_splits_into_area_files_and_needs_a_summary(self) -> None:
         p = self.p

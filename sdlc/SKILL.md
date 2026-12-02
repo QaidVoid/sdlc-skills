@@ -167,8 +167,10 @@ Follow `$KIT/references/style.md` in every message and every file.
 ## 8. Non-negotiable rules
 
 - Use the detected VCS. jj comes first. Never mix jj and git commands.
-- Never push, publish, or create a pull request without an explicit request
-  in the current session. A config value is not a request.
+- Never push, publish, or create a pull request. When the user asks to
+  publish, hand them the `[pr] publish` command to run.
+- When `sdlc run` says the notary is not running or must be restarted,
+  ask the user. Never write a receipt or signature another way.
 - One semantic commit per clean task, only after `$SDLC check-commit`
   passes.
 - Accept only results that `$SDLC reconcile` marked COMPLETE.

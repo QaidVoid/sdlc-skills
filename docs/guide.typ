@@ -147,7 +147,7 @@ of computing those things themselves, so they cannot get them wrong.
   follow-ups, triaged once per epic.
 
 You are asked only for things that are truly yours to decide: confirming the
-gate commands once, questions about intent, and permission to publish.
+gate commands once, questions about intent, and running the publish command yourself.
 
 = Installation
 
@@ -456,16 +456,29 @@ warns when a critic model has no different verifier model.]
   [Section], [What it controls],
   [`mode`], [`research` explores a big decision and ends with your choice. `review` maps the repository, writes a deep review, and stops. `build` goes from the brief to specs. `audit` adds a deep review first and builds specs from its findings. `rewrite` is a migration to a new language or framework. It adds the migration and performance plans, parity tests, and the `parity` and `perf` critics.],
   [`[docs]`], [`site`: `none` or `vitepress`. With `vitepress`, the spec plans a documentation site. See @docs-site.],
-  [`[run]`], [`timeout_s` per command, and `flaky_runs`, how often new tests rerun after implementation.],
+  [`[run]`], [`timeout_s` per command, `flaky_runs`, how often new tests rerun after implementation, and `env_pass`, extra environment variables commands may see.],
   [`[harness]`], [`max_concurrent` agents at once and `max_depth` of nesting.],
   [`[workspace]`], [Only in a folder of repositories. `repos` lists them, largest first. `parallel` sets how many run at once. See @workspace.],
-  [`[pr]`], [`cadence`: `none`, `per_task`, or `per_epic`. `publish`: the exact command, run only on your explicit request.],
+  [`[pr]`], [`cadence`: `none`, `per_task`, or `per_epic`. `publish`: the command the agent hands you to run. Agents never run it.],
   [`[dependencies]`], [`deny` list, `allow` hints, and `add_prefixes`, the package-manager commands a builder may use.],
 )
 
-Only `[commands]` and `[dependencies]` feed the config hash. Changing them
-invalidates in-flight reports and reruns the gates. Tuning anything else
-does not.
+Only `[commands]`, `[dependencies]`, and `[run] env_pass` feed the config
+hash. Changing them invalidates in-flight reports and reruns the gates.
+Tuning anything else does not. Each snapshot freezes `block_on` and
+`rounds_max`, so a change reaches the next round, never an open one.
+
+Commands see `PATH`, `HOME`, the locale, and common toolchain variables
+such as `CARGO_HOME` and `GOPATH`, plus whatever `env_pass` names. A build
+that needs another variable fails with a clear log. Add its name:
+
+```toml
+[run]
+env_pass = ["DATABASE_URL", "NPM_*"]
+```
+
+Values of passed variables whose names look secret, such as `NPM_TOKEN`,
+are masked in logs.
 
 == Recipes
 
@@ -845,9 +858,9 @@ receipt exit codes, and remaining risk. Nothing is pushed.
 
 #say[Publish the PR draft for E01.]
 
-Only an explicit request in the current session publishes, and the agent
-confirms before running a command that pushes. A config value never counts
-as a request.
+The agent never runs the publishing command. It prints `[pr] publish` for
+you to run, for example with `!` in the harness, and records the PR URL you
+report back.
 
 #tip[With jj, push with `jj git push --change @-`, which creates a
 bookmark, then open the pull request for that bookmark. A small wrapper
@@ -966,6 +979,39 @@ agents. Raise the harness's own limit to `parallel` times that, such as
   The task splitter is told to split anything that cannot be committed
   alone.
 
+== Make receipts unforgeable <notary>
+
+Every gate result is a receipt with a log hash. An agent with a shell could
+still write a fake one. The notary makes that impossible. Start it in your
+own terminal, outside any sandbox:
+
+```sh
+python3 ~/.config/kage/skills/sdlc/bin/sdlc notary ~/src/project
+```
+
+It creates an Ed25519 key in `~/.local/state/sdlc/notary/` and serves the
+project, or every repository in a workspace folder. From then on:
+
+- `sdlc run` and `sdlc gates` go through the notary. It runs them in a
+  sandboxed runner that cannot see the key, and signs each receipt.
+- Every check demands a valid signature. A hand-written or edited receipt
+  makes the round rerun.
+- If the commands in the config change, the notary refuses to run them
+  until you restart it. You approve each change that way.
+- If the notary is down, agents stop and ask you to start it.
+
+Set up the two sandboxes once:
+
++ Copy `sdlc/templates/bailey-runner.toml` to
+  `~/.config/bailey/profiles/sdlc-runner.toml`. Grant the toolchains your
+  builds use. The home is private inside it, so the key stays hidden.
++ Merge `sdlc/templates/bailey-agent.toml` into the config you run the
+  agent with. Keep the skill pack and `.sdlc/config.toml` read-only there.
+
+Without the agent sandbox, the signatures still stop casual shortcuts, but
+an agent could edit the checks themselves. `sdlc notary DIR --forget`
+returns a folder to unsigned receipts.
+
 == git, jj, or no VCS
 
 The script detects the VCS on every call, with `jj root` first and then
@@ -1028,7 +1074,7 @@ action.
   [`new-round RUN`], [Open the next round after `REWORK`. `--reopen` also allows it after a failed commit gate, a park, or a config change.],
   [`snapshot ROUND`], [Freeze the round and print the baseline hash and the roles to spawn.],
   [`freeze FILE PATHS`], [Hash test files. With `--check`, report any that changed.],
-  [`run OUT KEY`], [Run a `[commands]` key and write logs and receipts. `--filter`, `--repeat N`. `--dep CMD` adds a dependency. `--publish` runs `[pr] publish`.],
+  [`run OUT KEY`], [Run a `[commands]` key and write logs and receipts. `--filter`, `--repeat N`. `--dep CMD` adds a dependency. Under the notary, the notary runs it.],
   [`gates`], [Run every gate key on the base revision and write `VERIFY.md`.],
   [`check-report FILES`], [Validate reports and print every problem in each.],
   [`reconcile ROUND`], [Validate the round, decide the verdict, write `RECONCILED.md`, and append follow-ups.],
@@ -1042,6 +1088,7 @@ action.
   [`check-commit TASK`], [Run the commit gate and print the exact commit command on success.],
   [`record-commit TASK`], [Verify the new commit against the review, mark the task committed, and write `VERIFICATION.md`.],
   [`check-install DIR`], [Verify an installed pack.],
+  [`notary [DIRS]`], [Serve signed runs to sandboxed agents. Run it yourself, outside the sandbox. `--sandbox` names the runner wrapper. `--forget` stops requiring signatures. See @notary.],
 )
 
 = Troubleshooting
@@ -1065,6 +1112,10 @@ action.
   [`model must be ...`], [The report was written by, or labeled with, the wrong model. Use the model `snapshot` assigned.],
   [`... is not a role instance in roles.txt`], [With an ensemble, reports go to `<role>@<model>.md`. Use the file name the message suggests.],
   [`jj snapshot.auto-track is ...`], [Track new files with `jj file track` before each snapshot.],
+  [`the notary is not running`], [Start `sdlc notary` for the project in your own terminal. Agents never work around it.],
+  [`... restart it to accept the change`], [The commands changed since the notary started. Restart it if you made the change.],
+  [`not signed by the notary`], [The receipt was written without the notary, or before it started. Rerun the command.],
+  [`... the tree did not match the snapshot`], [Files changed between the snapshot and the command. Start a new round.],
   [`... changed after its package-manager command`], [A manifest was edited by hand after `sdlc run --dep`. Undo the edit and add the dependency with the package manager.],
   [`... re-froze tests without an upheld test dispute`], [Frozen tests change only after the arbiter upholds a `test_disputes` entry.],
   [`only sdlc record-commit marks a task committed`], [Commit with the command `check-commit` prints, then run `record-commit`.],
@@ -1107,7 +1158,7 @@ action.
   [`tmp/`], [script, agents], [Scratch space. Removed by `sdlc tmp --clean` after each commit.],
   [`specs/`], [the agent], [`INDEX.md`, `migration/`, `PERF.md`, `DOCS.md`, change records, and one directory per epic with stories, tasks, and verification records.],
   [`runs/<run>/run.json`], [script], [Run kind, subject, task or epic.],
-  [`runs/<run>/round-NN/`], [script, agents], [Snapshot, subject, roles, diff, receipts, reports, verifier checks, arbiter rulings, and `RECONCILED.md`.],
+  [`runs/<run>/round-NN/`], [script, agents], [Snapshot, subject, roles, diff, receipts and their notary signatures, reports, verifier checks, arbiter rulings, and `RECONCILED.md`.],
 )
 
 The shared contracts live in the `sdlc` skill directory:

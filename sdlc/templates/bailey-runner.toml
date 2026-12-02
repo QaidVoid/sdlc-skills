@@ -1,0 +1,17 @@
+# Bailey profile for the commands `sdlc notary` runs. Copy it to
+# ~/.config/bailey/profiles/sdlc-runner.toml.
+#
+# The notary grants the project and the skill pack on the command line. The
+# signing key lives in your home, which is private inside the sandbox, so
+# the commands never see it. Never grant ~/.local/state/sdlc.
+#
+# Grant the toolchains your builds use, since the home is private. Paths
+# outside your home, such as /usr, are already readable. For example:
+#
+# [filesystem]
+# read = ["~/.rustup", "~/.local/share/cargo"]
+# execute = ["~/.rustup", "~/.local/share/cargo/bin"]
+# write = ["~/.local/share/cargo/registry", "~/.cache"]
+
+[network]
+egress_allow = [{ host = "*", port = 443 }]

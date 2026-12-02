@@ -72,7 +72,11 @@ A fix loop changes the subject until no confirmed finding with a severity in
   `e2e` in close runs, is a critical open item unless the key is advisory.
 - A receipt whose command rewrote reviewed files, or a tree that changed
   after the snapshot, is a critical open item in a fix loop. A research
-  loop parks instead, because a new run is needed.
+  loop survives commits, because citations are read at the snapshot
+  revision. It parks only when a file the snapshot hashed has changed.
+- A receipt that is stale, unsigned under the notary, or signed for other
+  bytes is invalid, and the round reruns.
+- Verdicts use the `block_on` and `rounds_max` frozen in the snapshot.
 - Open items are confirmed findings with a blocking severity. When a role
   did not report this round, because a gate failed and critics were
   skipped, its open items from the previous round stay open.

@@ -201,5 +201,9 @@ the new tests.
 ## Receipts
 
 `sdlc run` writes `<name>.log` and `<name>.receipt.json` with the command,
-exit code, duration, log hash, config sha, and snapshot. Never write either
-by hand. The validator rejects a receipt whose log hash does not match.
+exit code, duration, log hash, config sha, and snapshot. `stale` lists files
+that differed from the snapshot when the command started, `drift` the files
+it changed, and `orphans` the processes it left running. Under the notary,
+`<name>.receipt.json.sig` holds its signature. Never write any of them by
+hand. The validator rejects a receipt whose log hash or signature does not
+match.

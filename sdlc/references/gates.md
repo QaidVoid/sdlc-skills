@@ -63,25 +63,70 @@ next builder round.
 
 ## What the checks guarantee
 
-The script checks stop mistakes and shortcuts. They do not stop an agent
-that sets out to forge evidence, because every agent has a shell and there
-is no secret to sign with. In particular:
+The script checks stop mistakes and shortcuts on their own. The notary,
+below, also stops an agent that sets out to forge a receipt. Each check
+holds as follows:
 
-- A receipt and its log could be written by hand with a matching hash.
-  `sdlc run` is the only sanctioned writer, and the packet forbids anything
-  else.
-- `config_sha` covers `[commands]` and `[dependencies]` only. Changing
-  `[review]`, `[models]`, or `[pr]` leaves in-flight reports valid on
-  purpose, so tuning never forces reruns.
-- Commands inherit the environment, because builds and tests need it.
-  Receipts store the command, exit code, and log, never the environment.
-- A citation to an unchanged file is checked against the base revision. It
-  fails once a commit moves the base, which is why `record-commit` checks
-  the committed bytes instead of revalidating citations.
-- A command that detaches its own children with a new session can leave
-  them running after a timeout.
-- `run --publish` cannot verify that the user asked in this session. The
-  orchestrator rules make that request mandatory.
+- A citation to an unchanged file is checked against the snapshot
+  revision, read through the VCS once a commit moves the base. A research
+  round stays valid after commits. A fix loop still treats a moved base as
+  drift.
+- Each snapshot freezes `[review] block_on` and `rounds_max`, so editing
+  the config cannot change the verdict of an open round. The next round
+  picks up the new values.
+- `config_sha` covers `[commands]`, `[dependencies]`, and `[run] env_pass`.
+  Changing `[review]`, `[models]`, or `[pr]` leaves in-flight reports valid,
+  so tuning never forces reruns.
+- Commands get toolchain basics plus `[run] env_pass`, not the agent's
+  whole environment. Values of passed variables whose names look secret
+  are masked in logs.
+- On Linux, `sdlc run` adopts every process a command detaches, even with
+  a new session, and stops them when the command ends. The receipt counts
+  them in `orphans`.
+- A receipt records `stale` when the tree did not match the snapshot as
+  the command started, and `drift` when the command changed it. Either
+  fails the round.
+- Agents never publish. `sdlc-pr` hands the user the command to run.
+
+## Notary
+
+Without the notary, a determined agent could write a receipt and log by
+hand with matching hashes, because it has a shell and nothing is secret.
+`sdlc notary` closes that gap. Run it outside the agent's sandbox:
+
+```sh
+sdlc notary ~/src/project
+```
+
+It keeps an Ed25519 key in `~/.local/state/sdlc/notary/` and lists the
+folders it serves there. From then on, in those folders:
+
+- `sdlc run` and `sdlc gates` send the request to the notary. It runs the
+  CLI in a sandboxed runner that cannot see the key, and signs each
+  receipt the runner reports with `ssh-keygen -Y sign`.
+- Every check verifies the signature. An unsigned, edited, or hand-written
+  receipt invalidates the round.
+- The notary pins each project's `config_sha` when it starts. If the
+  commands change, it refuses to run until the user restarts it.
+- `sdlc notary <folder> --forget` stops requiring signatures there.
+
+The runner is wrapped in `bailey run --profile sdlc-runner` by default.
+Copy `$KIT/templates/bailey-runner.toml` to
+`~/.config/bailey/profiles/sdlc-runner.toml` and grant your toolchains.
+`--sandbox` names another wrapper, and `--sandbox none` accepts that
+commands could read the key.
+
+The guarantee needs the agent itself to run in a sandbox that hides the
+key and keeps the skill pack and `.sdlc/config.toml` read-only. Merge
+`$KIT/templates/bailey-agent.toml` into the agent's bailey config. These
+gaps remain:
+
+- An agent that can write the CLI or the config can change the checks.
+  The sandbox exists to prevent that.
+- The runner shares the project with the agent, so an agent that edits
+  files while a command runs and restores them afterwards is not caught.
+- Reports, `RECONCILED.md`, and frozen test manifests are not signed. The
+  receipts they depend on are.
 
 ## Commit gate
 
@@ -124,10 +169,9 @@ Doc-only typo fixes and small cleanup are never committed alone. They go to
 ## PR gate
 
 `sdlc-pr` always drafts locally first. A config value never authorizes
-publishing. Publishing needs an explicit request from the user in the
-current session that names what to publish, and `[pr] publish` set to the
-exact command. If `publish` is empty, ask for it. Never build a substitute
-command from memory. No push or remote mutation happens before that request.
+publishing. Agents never publish. When the user asks to publish a draft,
+`sdlc-pr` prints `[pr] publish` for the user to run, and records the URL
+they report back. No push or remote mutation happens from an agent.
 
 ## Dependency policy
 

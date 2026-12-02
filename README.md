@@ -136,7 +136,9 @@ action.
 ## Rules the pack enforces
 
 - Detect the VCS with `jj root` first, then git. Never mix the two.
-- Never push or publish without an explicit request in the current session.
+- Agents never push or publish. The PR skill hands you the command to run.
+- With `sdlc notary` running outside the agent's sandbox, every receipt is
+  signed, so an agent cannot fake a passing gate.
 - One semantic commit per task, at most 68 characters, no spec ids.
 - The engineering standard in `sdlc/references/gates.md`. Fix causes, not
   symptoms. Claim a limitation only with the constraint behind it. Design

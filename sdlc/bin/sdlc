@@ -12,15 +12,19 @@ Run `sdlc <command> --help` for the arguments of each command.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import fnmatch
 import functools
 import hashlib
 import json
 import os
+import pwd
 import re
 import shlex
 import shutil
 import signal
+import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -162,9 +166,11 @@ def load_config(root: Path) -> dict:
 
 
 def config_sha(cfg: dict) -> str:
-    """Hash the config sections that change results: commands and dependencies."""
+    """Hash the config that changes results: commands, dependencies, and `[run] env_pass`."""
     material = {"commands": cfg.get("commands", {}),
                 "dependencies": cfg.get("dependencies", {})}
+    if section(cfg, "run").get("env_pass"):
+        material["env_pass"] = section(cfg, "run")["env_pass"]
     return sha256(json.dumps(material, sort_keys=True).encode())[:12]
 
 
@@ -188,7 +194,19 @@ def gate_keys(cfg: dict) -> list[str]:
 
 
 def block_on(cfg: dict) -> set[str]:
-    return set(section(cfg, "review").get("block_on", ["critical", "major"]))
+    return set(verdict_settings(cfg)["block_on"])
+
+
+def verdict_settings(cfg: dict) -> dict:
+    """The [review] values that decide verdicts. Each snapshot freezes a copy."""
+    review = section(cfg, "review")
+    blocking = review.get("block_on", ["critical", "major"])
+    if not isinstance(blocking, list) or not set(blocking) <= {"critical", "major", "minor"}:
+        raise Fail("[review] block_on must list severities from critical, major, minor")
+    rounds = review.get("rounds_max", 3)
+    if not isinstance(rounds, int) or isinstance(rounds, bool) or rounds < 1:
+        raise Fail("[review] rounds_max must be a positive integer")
+    return {"block_on": sorted(blocking), "rounds_max": rounds}
 
 
 def manifest_globs(cfg: dict) -> list[str]:
@@ -236,6 +254,7 @@ def matches_any(path: str, patterns: list[str]) -> bool:
                for p in patterns)
 
 
+@functools.cache
 def advisory_keys(root: Path) -> set[str]:
     """Gate keys other than build that failed on the baseline, read from verified receipts."""
     if not (root / STATE / "VERIFY.md").is_file():
@@ -248,7 +267,8 @@ def advisory_keys(root: Path) -> set[str]:
             log = root / receipt["log"]
             valid = (receipt.get("schema") == "sdlc-receipt/1" and log.is_file()
                      and sha256(log.read_bytes()) == receipt.get("log_sha256")
-                     and receipt.get("config_sha") == current)
+                     and receipt.get("config_sha") == current
+                     and signature_problem(root, path) is None)
         except (OSError, ValueError, KeyError, TypeError):
             continue
         if valid and receipt.get("exit_code") != 0 and receipt.get("key") != "build":
@@ -1460,7 +1480,7 @@ def round_roles(root: Path, cfg: dict, run: dict, subject_changes: list[str]) ->
 
 
 def write_snapshot(root: Path, vcs: str, out: Path, subject: list[str],
-                   changed: list[str] | None = None) -> str:
+                   changed: list[str] | None = None, settings: dict | None = None) -> str:
     """Record the base revision, the working-copy changes, and hashes of what the VCS cannot vouch for.
 
     Unchanged tracked files are checked against the base revision instead of being hashed, so a
@@ -1478,6 +1498,8 @@ def write_snapshot(root: Path, vcs: str, out: Path, subject: list[str],
             files[name] = list(digest_file(root / name))
     data = {"schema": "sdlc-snapshot/1", "vcs": vcs, "revision": base_revision(root, vcs),
             "changed": sorted(changed), "files": files}
+    if settings is not None:
+        data["settings"] = settings
     out.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     return sha256(out.read_bytes())
 
@@ -1516,7 +1538,8 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
         patch = diff_patch(root, vcs, run.get("since") if kind == "X" else None)
         (round_dir / "diff.patch").write_text(patch, encoding="utf-8")
     partial = round_dir / "snapshot.json.partial"
-    write_snapshot(root, vcs, partial, subject, changes if kind == "T" else None)
+    write_snapshot(root, vcs, partial, subject, changes if kind == "T" else None,
+                   verdict_settings(cfg))
     os.replace(partial, snapshot)
     sha = sha256(snapshot.read_bytes())
     if vcs == "jj":
@@ -1559,6 +1582,119 @@ def cmd_freeze(args: argparse.Namespace) -> int:
     return 0
 
 
+ENV_PASS = {
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TERM", "TZ",
+    "DISPLAY", "WAYLAND_DISPLAY", "SSL_CERT_FILE", "SSL_CERT_DIR", "PKG_CONFIG_PATH", "CC", "CXX",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+    "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "GOPATH", "GOROOT", "GOCACHE", "GOMODCACHE",
+    "GOPROXY", "JAVA_HOME", "ANDROID_HOME", "PYENV_ROOT", "VIRTUAL_ENV", "CONDA_PREFIX", "NVM_DIR",
+    "BUN_INSTALL", "DENO_DIR", "PNPM_HOME", "VOLTA_HOME",
+}
+ENV_PASS_PREFIXES = ("LC_", "XDG_")
+SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|PRIVATE|CREDENTIAL|API_?KEY|ACCESS_?KEY|AUTH",
+                         re.IGNORECASE)
+
+
+def env_pass(cfg: dict) -> list[str]:
+    names = section(cfg, "run").get("env_pass", [])
+    if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
+        raise Fail("[run] env_pass must be a list of variable names or globs")
+    return names
+
+
+def command_env(cfg: dict, tmpdir: Path) -> tuple[dict[str, str], list[bytes]]:
+    """Build the environment a command sees, and the secret values its log must not show.
+
+    Only toolchain basics and the names in `[run] env_pass` pass through, so a credential in the
+    agent's environment never reaches a build or its log by accident.
+    """
+    extra = env_pass(cfg)
+    env, secrets = {}, []
+    for name, value in os.environ.items():
+        if (name in ENV_PASS or name.startswith(ENV_PASS_PREFIXES)
+                or any(fnmatch.fnmatchcase(name, pattern) for pattern in extra)):
+            env[name] = value
+            if SECRET_NAME.search(name) and len(value) >= 6:
+                secrets.append(value.encode())
+    env.update(TMPDIR=str(tmpdir), TMP=str(tmpdir), TEMP=str(tmpdir))
+    return env, secrets
+
+
+def mask_secrets(log: Path, secrets: list[bytes]) -> None:
+    if not secrets:
+        return
+    data = log.read_bytes()
+    masked = data
+    for value in sorted(secrets, key=len, reverse=True):
+        masked = masked.replace(value, b"[masked]")
+    if masked != data:
+        log.write_bytes(masked)
+
+
+PR_SET_DUMPABLE = 4
+PR_SET_CHILD_SUBREAPER = 36
+
+
+def prctl(option: int, value: int) -> bool:
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        return ctypes.CDLL(None, use_errno=True).prctl(option, value, 0, 0, 0) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+def set_subreaper(enabled: bool) -> bool:
+    """Adopt orphaned descendants on Linux, so a detached process cannot outlive its command."""
+    return prctl(PR_SET_CHILD_SUBREAPER, int(enabled))
+
+
+def live_children() -> list[int]:
+    """Reap finished children, then list the live ones."""
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            break
+        if pid == 0:
+            break
+    me, found = os.getpid(), []
+    try:
+        entries = list(os.scandir("/proc"))
+    except OSError:
+        return []
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = Path(entry.path, "stat").read_text()
+        except OSError:
+            continue
+        fields = stat.rsplit(")", 1)[1].split()
+        if fields[0] != "Z" and int(fields[1]) == me:
+            found.append(int(entry.name))
+    return found
+
+
+def reap_orphans(grace: float = 2.0) -> int:
+    """Stop every process the finished command left behind. Return how many there were."""
+    seen: set[int] = set()
+    deadline = time.monotonic() + grace
+    while children := live_children():
+        seen.update(children)
+        if time.monotonic() > deadline + 5:
+            print(f"warning: processes {children} survived SIGKILL", file=sys.stderr)
+            break
+        sig = signal.SIGTERM if time.monotonic() < deadline else signal.SIGKILL
+        for pid in children:
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.05)
+    return len(seen)
+
+
 def kill_group(proc: subprocess.Popen) -> None:
     try:
         os.killpg(proc.pid, signal.SIGKILL)
@@ -1567,23 +1703,31 @@ def kill_group(proc: subprocess.Popen) -> None:
     proc.wait()
 
 
-def execute(command: str, cwd: Path, log: Path, timeout: int,
-            tmpdir: Path) -> tuple[int, bool, float]:
+def execute(command: str, cwd: Path, log: Path, timeout: int, cfg: dict,
+            tmpdir: Path) -> tuple[int, bool, float, int]:
+    """Run one command into its log. Return exit code, timeout flag, seconds, and orphans killed."""
     start = time.monotonic()
-    env = dict(os.environ, TMPDIR=str(tmpdir), TMP=str(tmpdir), TEMP=str(tmpdir))
-    with log.open("wb") as handle:
-        proc = subprocess.Popen(command, shell=True, cwd=cwd, stdin=subprocess.DEVNULL,
-                                stdout=handle, stderr=subprocess.STDOUT, env=env,
-                                start_new_session=True)
-        try:
-            code, timed_out = proc.wait(timeout=timeout), False
-        except subprocess.TimeoutExpired:
-            kill_group(proc)
-            code, timed_out = 124, True
-        except BaseException:
-            kill_group(proc)
-            raise
-    return code, timed_out, round(time.monotonic() - start, 2)
+    env, secrets = command_env(cfg, tmpdir)
+    reaping = set_subreaper(True)
+    try:
+        with log.open("wb") as handle:
+            proc = subprocess.Popen(command, shell=True, cwd=cwd, stdin=subprocess.DEVNULL,
+                                    stdout=handle, stderr=subprocess.STDOUT, env=env,
+                                    start_new_session=True)
+            try:
+                code, timed_out = proc.wait(timeout=timeout), False
+            except subprocess.TimeoutExpired:
+                kill_group(proc)
+                code, timed_out = 124, True
+            except BaseException:
+                kill_group(proc)
+                raise
+    finally:
+        orphans = reap_orphans() if reaping else 0
+        if reaping:
+            set_subreaper(False)
+    mask_secrets(log, secrets)
+    return code, timed_out, round(time.monotonic() - start, 2), orphans
 
 
 def run_commands(root: Path, cfg: dict, out: Path, key: str, commands: list[str],
@@ -1600,22 +1744,29 @@ def run_commands(root: Path, cfg: dict, out: Path, key: str, commands: list[str]
             name = f"{key}-{index}" + (f"-{attempt}" if repeat > 1 else "")
             log = out / f"{name}.log"
             tmpdir = scratch(root, f"run-{key}-")
+            rnd = Round(root, round_dir) if round_dir else None
+            before = set(rnd.drift(content_only=rnd.research)) if rnd else set()
             try:
-                code, timed_out, duration = execute(command, cwd or root, log, timeout, tmpdir)
+                code, timed_out, duration, orphans = execute(command, cwd or root, log, timeout,
+                                                             cfg, tmpdir)
             finally:
                 shutil.rmtree(tmpdir, ignore_errors=True)
+            after = set(Round(root, round_dir).drift(content_only=rnd.research)) if rnd else set()
             receipt = {
                 "schema": "sdlc-receipt/1", "key": key, "command": command,
                 "exit_code": code, "timed_out": timed_out, "duration_s": duration,
                 "log": relpath(root, log), "log_sha256": sha256(log.read_bytes()),
                 "config_sha": config_sha(cfg), "baseline": baseline, "finished": now(),
-                "drift": Round(root, round_dir).drift() if round_dir else [],
+                "stale": sorted(before), "drift": sorted(after - before), "orphans": orphans,
             }
             (out / f"{name}.receipt.json").write_text(json.dumps(receipt, indent=2) + "\n",
                                                       encoding="utf-8")
+            WRITTEN.append(out / f"{name}.receipt.json")
             receipts.append(receipt)
             state = "timed out" if timed_out else f"exit {code}"
             print(f"{name}: {state} in {duration}s: {command} (log {relpath(root, log)})")
+            if orphans:
+                print(f"{name}: stopped {orphans} processes the command left running")
     return receipts
 
 
@@ -1627,12 +1778,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     round_dir = next((out.parent for name in ("snapshot.json", "baseline.sha256")
                       if (out.parent / name).is_file()), None)
     baseline = Round(root, round_dir).baseline if round_dir else None
-    if args.publish:
-        command = str(section(cfg, "pr").get("publish", "")).strip()
-        if not command:
-            raise Fail("[pr] publish is empty. Ask the user for the exact command")
-        key, commands = "publish", [command]
-    elif args.dep:
+    if args.dep:
         prefixes = section(cfg, "dependencies").get("add_prefixes", [])
         if DEP_META.search(args.dep):
             raise Fail("a dependency command must be one plain command with no shell operators")
@@ -1767,6 +1913,14 @@ def cmd_gates(args: argparse.Namespace) -> int:
     return 1 if blocking else 0
 
 
+def describe(data: bytes) -> tuple[str, list[str], bool]:
+    """Return the digest, lines, and binary flag of file content."""
+    try:
+        return sha256(data), data.decode("utf-8").splitlines(), False
+    except UnicodeDecodeError:
+        return sha256(data), [], True
+
+
 class Round:
     """A round directory with its snapshot, subject, roles, and previous reconciliation."""
 
@@ -1791,6 +1945,8 @@ class Round:
             self.snap = {}
         self.baseline = sha256(snapshot.read_bytes()) if snapshot.is_file() else None
         self.files = {k: tuple(v) for k, v in (self.snap.get("files") or {}).items()}
+        frozen = self.snap.get("settings")
+        self.settings = frozen if isinstance(frozen, dict) else verdict_settings(self.cfg)
         self._state: tuple[str, set[str]] | None = None
         self._tracked: set[str] | None = None
         subject = round_dir / "subject.txt"
@@ -1807,15 +1963,7 @@ class Round:
         """Return the digest, lines, and binary flag of a file as it is now."""
         if name not in self._current:
             path = self.root / name
-            if path.is_file():
-                data = path.read_bytes()
-                try:
-                    text, binary = data.decode("utf-8"), False
-                except UnicodeDecodeError:
-                    text, binary = "", True
-                self._current[name] = (sha256(data), text.splitlines(), binary)
-            else:
-                self._current[name] = None
+            self._current[name] = describe(path.read_bytes()) if path.is_file() else None
         return self._current[name]
 
     def vcs_state(self) -> tuple[str, set[str]]:
@@ -1841,25 +1989,42 @@ class Round:
 
     def unchanged_problem(self, name: str) -> str | None:
         """Explain why a file the snapshot did not hash cannot be cited, or return None."""
-        if self.snap.get("vcs", "none") == "none" or name.startswith(STATE + "/"):
-            return f"{name} is not in the round snapshot"
-        base, changed = self.vcs_state()
-        if base != self.snap["revision"]:
-            return "the base revision moved after the snapshot. Start a new round"
-        if name in changed or name in self.snap.get("changed", []):
-            return f"{name} changed after the snapshot. Findings must cite the snapshot state"
-        if not self.tracked(name):
+        if (self.snap.get("vcs", "none") == "none" or name.startswith(STATE + "/")
+                or name in self.snap.get("changed", []) or not self.tracked(name)):
             return f"{name} is not in the round snapshot"
         return None
 
-    def drift(self) -> list[str]:
-        """List what changed in the tree since the snapshot, or an empty list."""
+    def at_revision(self, name: str) -> tuple[str, list[str], bool] | None:
+        """Return a file the snapshot did not hash as it was at the snapshot revision.
+
+        While the base revision has not moved and the file is unchanged, the copy on disk is that
+        content, so the VCS is asked only after a commit.
+        """
+        base, changed = self.vcs_state()
+        if base == self.snap["revision"] and name not in changed:
+            return self.current(name)
+        key = f"{self.snap['revision']}:{name}"
+        if key not in self._current:
+            if self.snap["vcs"] == "jj":
+                cmd = ["jj", "file", "show", "-r", self.snap["revision"], "--ignore-working-copy",
+                       jj_fileset(name)]
+            else:
+                cmd = ["git", "show", key]
+            proc = subprocess.run(cmd, cwd=self.root, capture_output=True)
+            self._current[key] = describe(proc.stdout) if proc.returncode == 0 else None
+        return self._current[key]
+
+    def drift(self, content_only: bool = False) -> list[str]:
+        """List what changed in the tree since the snapshot, or an empty list.
+
+        With `content_only`, only hashed files count, so a commit that leaves them intact does not.
+        """
         moved = []
         for name, (digest, _) in self.files.items():
             current = self.current(name)
             if current is None or current[0] != digest:
                 moved.append(name)
-        if self.snap.get("vcs", "none") != "none":
+        if self.snap.get("vcs", "none") != "none" and not content_only:
             base, changed = self.vcs_state()
             if base != self.snap["revision"]:
                 moved.append("(the base revision moved)")
@@ -1909,7 +2074,9 @@ def check_citation(errs: list[str], label: str, ref, quote, rnd: Round) -> None:
         if problem:
             errs.append(f"{label}: {problem}")
             return
-    current = rnd.current(name)
+        current = rnd.at_revision(name)
+    else:
+        current = rnd.current(name)
     if current is None or (entry is not None and current[0] != entry[0]):
         errs.append(f"{label}: {name} changed after the snapshot. Findings must cite the "
                     "snapshot state")
@@ -1955,6 +2122,10 @@ def check_receipt(errs: list[str], rnd: Round, name, status: str | None = None) 
     log = rnd.root / str(receipt.get("log", ""))
     if receipt.get("schema") != "sdlc-receipt/1":
         errs.append(f"{name}: not written by `sdlc run`")
+    elif problem := signature_problem(rnd.root, path):
+        errs.append(f"{name}: {problem}")
+    elif receipt.get("stale"):
+        errs.append(f"{name}: the tree did not match the snapshot when the command started")
     elif not log.is_file() or sha256(log.read_bytes()) != receipt.get("log_sha256"):
         errs.append(f"{name}: log is missing or was edited")
     elif receipt.get("config_sha") != rnd.config_sha:
@@ -2271,7 +2442,7 @@ def validate_report(rnd: Round, path: Path, needs: set[str] | None = None) -> tu
 
 def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
     """Compute a round's verdict from its reports, verifiers, receipts, and arbiter."""
-    blocking = block_on(rnd.cfg)
+    blocking = set(rnd.settings["block_on"])
     invalid: dict[str, list[str]] = {}
     missing: list[str] = []
     blocked: list[dict] = []
@@ -2335,7 +2506,7 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
                     "fix": "make the command pass. Read the log", "upheld": False})
         if not gate_failures:
             missing.extend(f"gate:{k}" for k in sorted(required - seen_keys))
-    drift = rnd.drift() if rnd.baseline else []
+    drift = rnd.drift(content_only=rnd.research) if rnd.baseline else []
     if drift and rnd.research:
         blocked.append({"key": "snapshot", "reason": "the tree changed after the snapshot: "
                         f"{', '.join(drift[:5])}. Start a new run"})
@@ -2442,7 +2613,7 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
     followups = [i for i in items.values()
                  if i["state"] in ("confirmed", "unverified", "followup")
                  and i["severity"] not in blocking and i["severity"] != "info"]
-    rounds_max = int(section(rnd.cfg, "review").get("rounds_max", 3))
+    rounds_max = rnd.settings["rounds_max"]
     pending_tests = [n for n in pending if n["key"].startswith("test#")]
     if blocked or (needs_user and not rnd.research):
         verdict = "NEEDS_USER"
@@ -3149,6 +3320,260 @@ def expand_braces(ref: str) -> list[str]:
     return [x for part in match.group(1).split(",") for x in expand_braces(head + part + tail)]
 
 
+NOTARY_NAMESPACE = "sdlc-receipt"
+NOTARY_MARK = "\x1esdlc-notary-receipts "
+NOTARY_SANDBOX = "bailey run --profile sdlc-runner --allow-read {kit} --allow-write {root} --"
+WRITTEN: list[Path] = []
+
+
+def notary_dirs() -> list[Path]:
+    """Directories that may hold a notary's key, socket, and served roots.
+
+    The home comes from the password database, not $HOME, so an agent cannot point the checks at
+    a key it made. SDLC_NOTARY_DIR adds a directory for tests. It never hides the real one.
+    """
+    dirs = [Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local/state/sdlc/notary"]
+    if os.environ.get("SDLC_NOTARY_DIR"):
+        dirs.append(Path(os.environ["SDLC_NOTARY_DIR"]).resolve())
+    return dirs
+
+
+def notary_for(root: Path) -> Path | None:
+    """Return the notary directory that serves a project, or None when receipts go unsigned."""
+    for directory in notary_dirs():
+        try:
+            tops = lines_of((directory / "roots").read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        if any(root == Path(t) or Path(t) in root.parents for t in tops):
+            return directory
+    return None
+
+
+def attestation(rel: str, data: bytes) -> bytes:
+    return f"sdlc-receipt/1\n{rel}\n{sha256(data)}\n".encode()
+
+
+@functools.cache
+def signature_problem(root: Path, path: Path) -> str | None:
+    """Explain why a receipt in a notarized project lacks a valid signature, or return None."""
+    notary = notary_for(root)
+    if notary is None:
+        return None
+    sig = path.with_name(path.name + ".sig")
+    if not sig.is_file():
+        return "not signed by the notary. Run the command again while `sdlc notary` runs"
+    try:
+        proc = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(notary / "allowed_signers"),
+                               "-I", "sdlc-notary", "-n", NOTARY_NAMESPACE, "-s", str(sig)],
+                              input=attestation(relpath(root, path), path.read_bytes()),
+                              capture_output=True)
+    except FileNotFoundError:
+        raise Fail("ssh-keygen is not installed, so notary signatures cannot be checked") from None
+    return None if proc.returncode == 0 else "the notary signature does not match the receipt"
+
+
+def via_notary(notary: Path, root: Path, argv: list[str]) -> int:
+    """Have the notary run `sdlc run` or `sdlc gates`, then store the signatures it returns."""
+    kept, skip = [], False
+    for arg in argv:
+        if skip or arg.startswith("--root="):
+            skip = False
+            continue
+        if arg == "--root":
+            skip = True
+            continue
+        kept.append(arg)
+    request = {"root": str(root), "cwd": str(Path.cwd().resolve()),
+               "argv": kept + ["--root", str(root)]}
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        conn.connect(str(notary / "notary.sock"))
+    except OSError:
+        conn.close()
+        raise Fail("this project is notarized, but the notary is not running. Ask the user to "
+                   "start `sdlc notary` outside the sandbox") from None
+    with conn, conn.makefile("rwb") as stream:
+        stream.write(json.dumps(request).encode() + b"\n")
+        stream.flush()
+        for line in stream:
+            message = json.loads(line)
+            if "out" in message:
+                sys.stdout.write(message["out"])
+                sys.stdout.flush()
+            elif "error" in message:
+                raise Fail(f"notary: {message['error']}")
+            elif "exit" in message:
+                for rel, sig in (message.get("signatures") or {}).items():
+                    if not Path(rel).is_absolute() and ".." not in Path(rel).parts:
+                        target = root / rel
+                        target.with_name(target.name + ".sig").write_text(sig, encoding="utf-8")
+                return int(message["exit"])
+    raise Fail("the notary closed the connection without a result")
+
+
+class Notary(socketserver.ThreadingUnixStreamServer):
+    """Signs receipts for commands it ran itself, through a sandboxed runner without the key."""
+
+    daemon_threads = True
+
+    def __init__(self, path: Path, home: Path, pins: dict[Path, str], sandbox: str):
+        self.home, self.pins, self.sandbox = home, pins, sandbox
+        super().__init__(str(path), NotaryRequest)
+
+    def refuse(self, root: Path, cwd: Path, argv: list[str]) -> str | None:
+        if root not in self.pins:
+            return f"{root} is not served. Restart the notary with it"
+        if cwd != root and root not in cwd.parents:
+            return "the working directory is outside the project"
+        if not argv or argv[0] not in ("run", "gates"):
+            return "the notary runs only `sdlc run` and `sdlc gates`"
+        if argv[-2:] != ["--root", str(root)] or argv.count("--root") != 1 or any(
+                a.startswith("--root=") for a in argv):
+            return "malformed request"
+        if config_sha(load_config(root)) != self.pins[root]:
+            return ("[commands], [dependencies], or [run] env_pass changed since the notary "
+                    "started. Ask the user to restart it to accept the change")
+        return None
+
+    def runner(self, root: Path) -> list[str]:
+        prefix = [t.replace("{kit}", str(KIT)).replace("{root}", str(root))
+                  for t in shlex.split(self.sandbox)] if self.sandbox != "none" else []
+        return [*prefix, sys.executable, str(KIT / "bin" / "sdlc"), "notary-runner", "--"]
+
+    def sign(self, root: Path, report: list) -> dict[str, str]:
+        signatures = {}
+        for item in report:
+            try:
+                rel, text = str(item["path"]), str(item["text"])
+                if json.loads(text).get("config_sha") != self.pins[root]:
+                    continue
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+            proc = subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(self.home / "key"),
+                                   "-n", NOTARY_NAMESPACE], input=attestation(rel, text.encode()),
+                                  capture_output=True)
+            if proc.returncode == 0:
+                signatures[rel] = proc.stdout.decode()
+        return signatures
+
+
+class NotaryRequest(socketserver.StreamRequestHandler):
+    server: Notary
+
+    def send(self, message: dict) -> None:
+        self.wfile.write(json.dumps(message).encode() + b"\n")
+        self.wfile.flush()
+
+    def handle(self) -> None:
+        try:
+            request = json.loads(self.rfile.readline())
+            root, cwd = Path(request["root"]).resolve(), Path(request["cwd"]).resolve()
+            argv = [str(a) for a in request["argv"]]
+            problem = self.server.refuse(root, cwd, argv)
+        except (ValueError, KeyError, TypeError, AttributeError, Fail) as exc:
+            problem = f"bad request: {exc}"
+        if problem:
+            self.send({"error": problem})
+            return
+        proc = subprocess.Popen([*self.server.runner(root), *argv], cwd=cwd,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, start_new_session=True)
+        report: list = []
+        try:
+            for line in proc.stdout:
+                text = line.decode("utf-8", "replace")
+                if text.startswith(NOTARY_MARK):
+                    report = json.loads(text[len(NOTARY_MARK):])
+                else:
+                    self.send({"out": text})
+            code = proc.wait()
+            self.send({"exit": code, "signatures": self.server.sign(root, report)})
+        except (OSError, ValueError):
+            kill_group(proc)
+        print(f"{now()} {root}: {' '.join(argv[:-2])}", flush=True)
+
+
+def cmd_notary(args: argparse.Namespace) -> int:
+    """Serve signed runs of `sdlc run` and `sdlc gates`. Run it outside the agent's sandbox."""
+    tops = [Path(t).resolve() for t in args.tops or ["."]]
+    home = (Path(os.environ["SDLC_NOTARY_DIR"]).resolve() if os.environ.get("SDLC_NOTARY_DIR")
+            else notary_dirs()[0])
+    roots = home / "roots"
+    listed = set(lines_of(roots.read_text(encoding="utf-8"))) if roots.is_file() else set()
+    if args.forget:
+        roots.write_text("".join(f"{t}\n" for t in sorted(listed - {str(t) for t in tops})),
+                         encoding="utf-8")
+        print(f"receipts under {', '.join(map(str, tops))} no longer need a signature")
+        return 0
+    pins = {}
+    for top in tops:
+        for project in (top, *sorted(p for p in top.iterdir() if p.is_dir())):
+            if (project / STATE / "config.toml").is_file():
+                pins[project] = config_sha(load_config(project))
+    if not pins:
+        raise Fail(f"no sdlc project in {', '.join(map(str, tops))} or the folders inside it")
+    if args.sandbox == "none":
+        print("warning: commands run outside a sandbox and could read the signing key",
+              file=sys.stderr)
+    elif not shutil.which(shlex.split(args.sandbox)[0]):
+        raise Fail(f"{shlex.split(args.sandbox)[0]} is not installed. Pass --sandbox with "
+                   "another wrapper, or --sandbox none to accept that commands could read the key")
+    home.mkdir(parents=True, exist_ok=True)
+    home.chmod(0o700)
+    key = home / "key"
+    if not key.is_file():
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "sdlc-notary",
+                        "-f", str(key)], check=True)
+    public = (home / "key.pub").read_text(encoding="utf-8").strip()
+    (home / "allowed_signers").write_text(
+        f'sdlc-notary namespaces="{NOTARY_NAMESPACE}" {public}\n', encoding="utf-8")
+    path = home / "notary.sock"
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        probe.connect(str(path))
+        raise Fail(f"a notary is already listening on {path}")
+    except OSError:
+        path.unlink(missing_ok=True)
+    finally:
+        probe.close()
+    old = os.umask(0o077)
+    try:
+        server = Notary(path, home, pins, args.sandbox)
+    finally:
+        os.umask(old)
+    roots.write_text("".join(f"{t}\n" for t in sorted(listed | {str(t) for t in tops})),
+                     encoding="utf-8")
+    print(f"notary: serving {len(pins)} projects. Receipts there now need its signature")
+    print(f"socket: {path}")
+    print(f"runner: {args.sandbox}", flush=True)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        server.serve_forever()
+    except (KeyboardInterrupt, SystemExit):
+        pass
+    finally:
+        server.server_close()
+        path.unlink(missing_ok=True)
+    return 0
+
+
+def cmd_notary_runner(args: argparse.Namespace) -> int:
+    """Run `sdlc run` or `sdlc gates` for the notary, then report every receipt written."""
+    prctl(PR_SET_DUMPABLE, 0)
+    argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
+    inner = build_parser().parse_args(argv)
+    if inner.command not in ("run", "gates"):
+        raise Fail("the runner runs only `sdlc run` and `sdlc gates`")
+    root = find_root(inner.root)
+    try:
+        return inner.func(inner)
+    finally:
+        report = [{"path": relpath(root, p), "text": p.read_text(encoding="utf-8")}
+                  for p in WRITTEN if p.is_file()]
+        print(NOTARY_MARK + json.dumps(report), flush=True)
+
+
 def cmd_check_install(args: argparse.Namespace) -> int:
     """Verify an installed pack: skills, names, $KIT references, roles, and the CLI."""
     skills = Path(args.skills_dir).resolve()
@@ -3208,7 +3633,7 @@ def cmd_check_install(args: argparse.Namespace) -> int:
     return 0
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sdlc", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -3249,8 +3674,6 @@ def main() -> int:
     p.add_argument("--filter", help="value for {filter} in the command")
     p.add_argument("--repeat", type=int, default=1, help="run each command this many times")
     p.add_argument("--dep", help="package-manager command that adds a dependency")
-    p.add_argument("--publish", action="store_true",
-                   help="run [pr] publish. Only after an explicit request in the session")
     add("gates", cmd_gates, "run gate commands on the baseline and write VERIFY.md")
     p = add("check-report", cmd_check_report, "validate reports")
     p.add_argument("reports", nargs="+")
@@ -3281,8 +3704,29 @@ def main() -> int:
     p.add_argument("task")
     p = add("check-install", cmd_check_install, "verify an installed skill pack")
     p.add_argument("skills_dir")
-    args = parser.parse_args()
+    p = sub.add_parser("notary", help="serve signed command runs to sandboxed agents",
+                       description="Serve signed command runs to sandboxed agents. Run it "
+                                   "outside the sandbox.")
+    p.add_argument("tops", nargs="*", help="project or workspace folders. Default: here")
+    p.add_argument("--sandbox", default=NOTARY_SANDBOX,
+                   help="wrapper for the runner. {kit} and {root} are replaced. `none` disables it")
+    p.add_argument("--forget", action="store_true",
+                   help="stop requiring signatures under these folders, then exit")
+    p.set_defaults(func=cmd_notary)
+    p = sub.add_parser("notary-runner", help="internal: the notary's sandboxed runner")
+    p.add_argument("argv", nargs=argparse.REMAINDER)
+    p.set_defaults(func=cmd_notary_runner)
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
     try:
+        if args.command in ("run", "gates"):
+            root = find_root(args.root)
+            notary = notary_for(root)
+            if notary is not None:
+                return via_notary(notary, root, sys.argv[1:])
         return args.func(args)
     except Fail as exc:
         print(f"sdlc: error: {exc}", file=sys.stderr)
