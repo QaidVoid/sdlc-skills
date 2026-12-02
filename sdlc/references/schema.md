@@ -92,7 +92,9 @@ Rules the validator enforces:
 - `id` looks like `F001` and is unique in the report. An issue keeps its id
   in later rounds.
 - `ref` is `path:line` or `path:start-end`, at most 41 lines, and the path
-  is in the round snapshot.
+  is in the round snapshot. In explore runs only, `ref` may also be an
+  `https://` URL for a fact outside the repository. The quote is then text
+  from that page, and the verifier opens it.
 - The cited file must be unchanged since the snapshot.
 - `quote` must match a line in the range, either as the whole trimmed line
   or as a substring of at least 20 characters. A multi-line quote must match

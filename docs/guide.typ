@@ -103,7 +103,7 @@
 
 = What the pack is
 
-The pack is ten skills for an AI coding agent plus one script. Together they
+The pack is eleven skills for an AI coding agent plus one script. Together they
 take a project from a written request to reviewed, committed code with as
 little supervision as possible.
 
@@ -161,13 +161,13 @@ gate commands once, questions about intent, and permission to publish.
 
 == Install the skills
 
-Copy all ten skill directories into one skills directory. They must be
+Copy all eleven skill directories into one skills directory. They must be
 siblings, because every phase skill finds the shared files in the `sdlc`
 directory next to it.
 
 ```sh
 cp -r sdlc sdlc-orient sdlc-review sdlc-spec sdlc-spec-review \
-      sdlc-gates sdlc-task sdlc-commit sdlc-close sdlc-pr \
+      sdlc-gates sdlc-task sdlc-commit sdlc-close sdlc-pr sdlc-research \
       ~/.config/kage/skills/
 python3 ~/.config/kage/skills/sdlc/bin/sdlc check-install ~/.config/kage/skills
 ```
@@ -219,6 +219,24 @@ is current from the files in `.sdlc/`.
 epic are committed. `pr` appears only when `[pr] cadence` asks for drafts.
 Two more phases can appear at any time: `blocked`, when nothing runnable
 remains, and `init`, before the project has a `.sdlc/` directory.
+
+== Modes <modes>
+
+`mode` in the config sets what a cycle produces. Pick it by the question you
+are asking.
+
+#table(
+  columns: (auto, 1fr, auto),
+  [Mode], [Use it to], [See],
+  [`research`], [Decide whether and how to make a big change, before any work. Ends with your decision.], [@research],
+  [`review`], [Find what is wrong. Ends with a report and changes nothing.], [@review-only],
+  [`audit`], [Review, then fix what the review found.], [@review-then-fix],
+  [`build`], [Add a feature or fix a bug from your request.], [@build],
+  [`rewrite`], [Reimplement in a new language or framework, with parity against the original.], [@migrate],
+)
+
+One project can run several cycles in a row, such as research, then
+rewrite phase 1, then rewrite phase 2. See @new-cycle.
 
 == Runs and rounds
 
@@ -290,6 +308,7 @@ verdict and never overrides it.
   [Spec authors], [`epic-architect`, `storyteller`, `task-splitter`, `trace-linker` draft the spec at independent seams. `migration-architect` writes the migration plan, `perf-architect` the performance plan, and `docs-architect` the documentation plan when needed.],
   [Spec critics], [`spec-logic`, `spec-coverage`, `spec-testability`, `spec-consistency`.],
   [Task roles], [`test-author` writes failing tests. `builder` makes them pass. Critics `correctness`, `security`, `tests`, `standards`, `design`, `perf`, `integration`, `adversary`, and `supply` review. Rewrites add `parity`. Documentation tasks use `docs` and `visual`.],
+  [Research], [Explorers `surveyor`, `prior-art`, `valuer`, `skeptic` gather evidence. `prototyper` runs spikes. `decision-architect` writes the options and roadmap.],
   [Shared], [`v-<role>` verifiers check findings. The `arbiter` gives final rulings.],
 )
 
@@ -429,7 +448,7 @@ warns when a critic model has no different verifier model.]
 #table(
   columns: (auto, 1fr),
   [Section], [What it controls],
-  [`mode`], [`review` maps the repository, writes a deep review, and stops. `build` goes from the brief to specs. `audit` adds a deep review first and builds specs from its findings. `rewrite` is a migration to a new language or framework. It adds the migration and performance plans, parity tests, and the `parity` and `perf` critics.],
+  [`mode`], [`research` explores a big decision and ends with your choice. `review` maps the repository, writes a deep review, and stops. `build` goes from the brief to specs. `audit` adds a deep review first and builds specs from its findings. `rewrite` is a migration to a new language or framework. It adds the migration and performance plans, parity tests, and the `parity` and `perf` critics.],
   [`[docs]`], [`site`: `none` or `vitepress`. With `vitepress`, the spec plans a documentation site. See @docs-site.],
   [`[run]`], [`timeout_s` per command, and `flaky_runs`, how often new tests rerun after implementation.],
   [`[harness]`], [`max_concurrent` agents at once and `max_depth` of nesting.],
@@ -499,6 +518,77 @@ say it once, no filler, no em dashes or semicolons. The validator enforces
 the banned phrases and word limits on every report field.
 `sdlc lint-prose <file>` checks any Markdown file. Edit the banned list in
 `style.md` to tune it.
+
+= Research before a big change <research>
+
+Some changes are too big to start on instinct: rewriting the Linux kernel or
+LLVM in Rust, replacing a core library, or splitting a monolith. They fail
+in two ways. They deliver no value worth the cost, or they are too large to
+finish. Research mode answers both questions with evidence before any code
+changes, and leaves the decision to you.
+
+#say[Use the sdlc skill in research mode. Should we rewrite this codebase in
+Rust? Compare a full rewrite, replacing one subsystem at a time, and doing
+nothing.]
+
+== What happens
+
++ *Frame.* The brief states the decision, what would justify a change, and
+  what a good answer must contain.
++ *Map.* Orientation maps the project. On a very large tree, it maps the
+  top level and the area the decision touches.
++ *Explore.* Four explorers gather evidence with verified citations:
+  - `surveyor` measures size and shape with commands, such as lines per
+    language and module, the dependency graph, test coverage, and churn,
+  - `prior-art` finds earlier attempts, comparable projects, and upstream
+    plans, and may cite a URL,
+  - `valuer` states what each option would buy, tied to evidence,
+  - `skeptic` states why each option would fail.
+
+  The results go to `.sdlc/research/evidence/`, split by area like a review.
++ *Spike.* For each option that could be recommended, a `prototyper` ports
+  one representative module in a disposable checkout from `sdlc spike`. It
+  measures the effort, the speed against the original, and how many
+  existing tests pass. Estimates then rest on a measured rate, not a guess.
++ *Dossier.* A `decision-architect` writes `OPTIONS.md` and `ROADMAP.md`.
++ *Attack.* The `skeptic`, `valuer`, and `adversary` critics review the
+  dossier as a fix loop, until nothing blocking remains.
++ *Decide.* The agent shows you the options, the recommendation, and the
+  main risk, and asks you to choose. Your choice goes into `DECISION.md`.
+
+== The dossier
+
+`OPTIONS.md` always includes *doing nothing* as the baseline, so every
+option must beat the status quo. The usual candidates are a full rewrite,
+replacing one module at a time behind stable boundaries, rewriting only the
+riskiest or hottest parts, and improving the code in place. Every option
+states six things, and `sdlc status` checks that each one is there:
+
+#table(
+  columns: (auto, 1fr),
+  [Field], [What it says],
+  [Value], [What the option buys, tied to findings, never asserted.],
+  [Cost], [A range with its basis: the measured size times the spike's rate.],
+  [Risk], [What could sink it, and the mitigation.],
+  [Reversibility], [How far in it can still be undone.],
+  [First value], [When the first useful result lands.],
+  [Evidence], [The finding keys and spikes behind the claims.],
+)
+
+`ROADMAP.md` splits the recommended option into phases. Each phase
+*delivers* value on its own, so stopping after any phase still leaves the
+project better off. Each phase has *exit criteria* that show it worked and
+*kill criteria* that show the plan should stop or change. This is what
+keeps an ambitious plan from becoming an unfinished one.
+
+== After the decision
+
+When you choose an option, the agent runs `sdlc new-cycle` with the mode
+for phase 1, usually `rewrite` or `build`, and writes its brief from the
+roadmap. The research stays in `.sdlc/research/` across cycles. After each
+later cycle, the agent checks the roadmap's exit and kill criteria with you
+before the next phase starts. Choosing to do nothing is a valid result:
+the dossier records why.
 
 = Workflows
 
@@ -876,6 +966,7 @@ action.
   [`reconcile ROUND`], [Validate the round, decide the verdict, write `RECONCILED.md`, and append follow-ups.],
   [`review-report ROUND`], [Render a completed review round into `.sdlc/review/`, with a copy in the run's `FINAL/`.],
   [`new-cycle --mode MODE`], [Archive the finished cycle and start the next piece of work. `--force` archives unfinished tasks too.],
+  [`spike NAME`], [Create a disposable checkout under `.sdlc/tmp/` for a prototype. `--drop` removes it.],
   [`set FILE key=value`], [Change frontmatter in a task, epic, or PR draft. Accepts a task or epic id in place of a path.],
   [`park TASK`], [Set a task's work aside, mark it blocked, and print the restore command.],
   [`tmp [NAME]`], [Print a fresh scratch directory under `.sdlc/tmp/`. `--clean` removes them all.],
@@ -930,6 +1021,7 @@ action.
   [`ORIENTATION.md`], [the agent], [The verified repository map and commands.],
   [`review/`], [script, the agent], [The latest deep review: `INDEX.md` plus one file per area.],
   [`cycle.json`], [script], [The cycle number and the first free epic id.],
+  [`research/`], [script, the agent], [Research mode: `evidence/`, `spikes/`, `OPTIONS.md`, `ROADMAP.md`, and your `DECISION.md`. Kept across cycles.],
   [`archive/NNN/`], [script], [Finished cycles moved aside by `sdlc new-cycle`.],
   [`VERIFY.md`], [script], [Baseline gate results, with advisory and blocking keys.],
   [`DECISIONS.md`], [the agent], [Choices made without asking.],
@@ -973,5 +1065,7 @@ The shared contracts live in the `sdlc` skill directory:
 / Receipt: The JSON record `sdlc run` writes for every command, with the exit code and log hash.
 / Red run: The test run before implementation that must fail.
 / Research loop: A run that settles what is true without changing anything.
+/ Kill criteria: Results that mean a roadmap phase should stop or change course.
+/ Spike: A disposable prototype that ports one representative module to measure the real cost of an option.
 / Snapshot: The hashed state of every file at the start of a round's review.
 / Subject: The files under review in a round.

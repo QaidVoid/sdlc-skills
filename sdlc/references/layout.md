@@ -16,6 +16,7 @@ snapshot never sees the rest.
     HANDOFF.md              notes for the next session
     ORIENTATION.md          repository map
     review/                 latest deep review: INDEX.md plus one file per area
+    research/               research mode: evidence/, spikes/, OPTIONS.md, ROADMAP.md, DECISION.md
     cycle.json              cycle number and the first epic id it may use
     archive/NNN/            finished cycles, moved here by sdlc new-cycle
     VERIFY.md               baseline gate results, written by sdlc gates

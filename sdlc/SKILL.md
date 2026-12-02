@@ -36,10 +36,11 @@ judgment calls it cannot.
 
 | Phase | Action |
 | --- | --- |
-| `brief` | Write the user's request into `.sdlc/BRIEF.md`. Set `mode` in `config.toml` to `review` when the user wants a review and no changes, `audit` for a review followed by fixes, `rewrite` for a reimplementation in a new language or framework, else `build`. Review mode needs no brief, so skip it. Set `[docs] site` to `vitepress` when the user wants a documentation website. Ask only what you cannot infer. |
+| `brief` | Write the user's request into `.sdlc/BRIEF.md`, then set `mode` in `config.toml`. Use `research` to decide whether or how to make a big change. Use `review` for a review with no changes, which needs no brief. Use `audit` for a review followed by fixes. Use `rewrite` for a reimplementation in a new language or framework. Use `build` for everything else. Set `[docs] site` to `vitepress` when the user wants a documentation website. Ask only what you cannot infer. |
 | `orient` | Invoke `sdlc-orient`. |
 | `configure` | Fill `[commands]` from the Commands section of `ORIENTATION.md`. With `[docs] site = "vitepress"`, add the `docs` and `docs_verify` keys from `$KIT/references/docs-site.md`. Show the commands to the user and ask once for confirmation. Skip the question when the user supplied them. |
 | `review` | Invoke `sdlc-review`. |
+| `explore`, `dossier`, `dossier-review`, `decide` | Invoke `sdlc-research`. Never choose the option yourself. |
 | `spec` | Invoke `sdlc-spec`. When status lists problems, fix them in the spec files. |
 | `spec-review` | Invoke `sdlc-spec-review` for the target epic. |
 | `gates` | Invoke `sdlc-gates`. |

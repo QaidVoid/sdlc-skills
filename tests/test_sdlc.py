@@ -819,6 +819,125 @@ class ReviewReport(unittest.TestCase):
         self.assertEqual(p.field(p.sdlc("status"), "phase"), "done")
 
 
+class Research(unittest.TestCase):
+    OPTIONS = """---
+schema: sdlc-options/1
+---
+
+# Options
+
+## Question
+
+Rewrite the parser in Rust, or keep it.
+
+## Option: Do nothing
+
+- **Value:** Keeps a working parser.
+- **Cost:** None now.
+- **Risk:** Memory bugs keep appearing.
+- **Reversibility:** Fully reversible.
+- **First value:** None.
+- **Evidence:** `prior-art#F001`.
+
+## Option: Replace one module at a time
+
+- **Value:** Removes the bug class in the lexer first.
+- **Cost:** 3 to 5 epics, from the spike rate.
+- **Risk:** The FFI boundary adds overhead.
+- **Reversibility:** Each module can be reverted.
+- **First value:** After the first epic.
+- **Evidence:** Spike `lexer`.
+
+## Recommendation
+
+Replace one module at a time, with medium confidence.
+"""
+    ROADMAP = """---
+schema: sdlc-roadmap/1
+---
+
+# Roadmap
+
+## Phase 1: Lexer
+
+- **Delivers:** A memory-safe lexer.
+- **Exit criteria:** All lexer tests pass and speed stays within 5 percent.
+- **Kill criteria:** The FFI cost exceeds 20 percent.
+"""
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+        config = self.p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('mode = "build"', 'mode = "research"'))
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def phase(self) -> str:
+        return self.p.field(self.p.sdlc("status"), "phase")
+
+    def test_research_runs_from_evidence_to_a_user_decision(self) -> None:
+        p = self.p
+        self.assertEqual(self.phase(), "explore")
+        rnd = p.root / p.field(p.sdlc("new-run", "E"), "round")
+        p.sdlc("snapshot", str(rnd))
+        cover = {"paths": ["."], "dimensions": ["d"]}
+        outside = {"id": "F001", "severity": "major", "claim": "An earlier rewrite stalled at 40 percent.",
+                   "ref": "https://example.com/rewrite-postmortem", "quote": "We stopped at 40%.",
+                   "impact": "A full rewrite has failed before.", "fix": "Plan phases with value."}
+        p.report(rnd, "prior-art", "researcher", "COMPLETE", coverage=cover, findings=[outside])
+        for role in ("surveyor", "valuer", "skeptic"):
+            p.report(rnd, role, "researcher", "COMPLETE", coverage=cover, findings=[])
+        p.report(rnd, "v-prior-art", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "The post says so."}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+        p.sdlc("review-report", str(rnd))
+        index = p.root / ".sdlc/research/evidence/INDEX.md"
+        self.assertIn("prior-art", index.read_text())
+        self.assertEqual(self.phase(), "explore")
+        text = index.read_text()
+        index.write_text(text.replace(text.split("## Summary\n\n")[1].split("\n")[0],
+                                      "One failed rewrite is on record."))
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "dossier")
+        self.assertIn("OPTIONS.md is required", out)
+        p.write(".sdlc/research/OPTIONS.md", self.OPTIONS.replace("Do nothing", "Rewrite all"))
+        p.write(".sdlc/research/ROADMAP.md", self.ROADMAP.replace("- **Kill criteria:** The FFI cost exceeds 20 percent.\n", ""))
+        out = p.sdlc("status")
+        self.assertIn("include a Do nothing option", out)
+        self.assertIn("Phase 1: Lexer lacks Kill criteria", out)
+        p.write(".sdlc/research/OPTIONS.md", self.OPTIONS)
+        p.write(".sdlc/research/ROADMAP.md", self.ROADMAP)
+        self.assertEqual(self.phase(), "dossier-review")
+        rnd = p.root / p.field(p.sdlc("new-run", "D"), "round")
+        self.assertEqual(p.field(p.sdlc("snapshot", str(rnd)), "roles"), "skeptic valuer adversary")
+        for role in ("skeptic", "valuer", "adversary"):
+            p.clean_critic(rnd, role)
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+        self.assertEqual(self.phase(), "decide")
+        decision = "---\nschema: sdlc-decision/1\noption: Replace one module at a time\nmode: rewrite\ndecided_by: agent\n---\n\n# Decision\n\nStart with the lexer.\n"
+        p.write(".sdlc/research/DECISION.md", decision)
+        self.assertIn("decided_by must be user", p.sdlc("status"))
+        p.write(".sdlc/research/DECISION.md", decision.replace("agent", "user"))
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "done")
+        self.assertIn("new-cycle --mode rewrite", out)
+        p.write(".sdlc/research/ROADMAP.md", self.ROADMAP + "\nEdited after review.\n")
+        self.assertEqual(self.phase(), "dossier-review")
+        p.sdlc("new-cycle", "--mode", "rewrite")
+        self.assertTrue((p.root / ".sdlc/research/OPTIONS.md").is_file())
+
+    def test_spike_checkout_is_disposable(self) -> None:
+        p = self.p
+        path = Path(p.sdlc("spike", "lexer").strip())
+        self.assertEqual(path, p.root / ".sdlc/tmp/spike-lexer")
+        self.assertTrue((path / "src/lib.py").is_file())
+        self.assertIn("sdlc-spike-lexer", p.sh("jj", "workspace", "list").stdout)
+        p.sdlc("spike", "lexer", "--drop")
+        self.assertFalse(path.exists())
+        self.assertNotIn("sdlc-spike-lexer", p.sh("jj", "workspace", "list").stdout)
+
+
 class Cycles(unittest.TestCase):
     def setUp(self) -> None:
         self.p = Project("jj")

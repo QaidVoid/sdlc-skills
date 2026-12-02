@@ -66,6 +66,22 @@ Kind `researcher`, run kind `R`. The default set is all nine.
 | `perfwatch` | Order-of-magnitude opportunities: algorithmic complexity, I/O and query patterns, memory, startup time, binary and bundle size. |
 | `supply` | Dependencies, build, CI, supply-chain risk, the dependency policy in `gates.md`. |
 
+## Research roles
+
+Run by `sdlc-research`. Explorers have kind `researcher` in explore runs,
+kind `E`, and may cite a URL as `ref` for facts outside the repository. The
+verifier opens the URL. In decision reviews, kind `D`, `skeptic`, `valuer`,
+and `adversary` act as critics of the dossier.
+
+| Role | Dimensions |
+| --- | --- |
+| `surveyor` | Size and shape, measured with commands: lines per language and module, the dependency graph, build system, test coverage, churn, and ownership. |
+| `prior-art` | Earlier attempts and comparable projects, upstream plans, and how ready the target ecosystem is, cited by URL. |
+| `valuer` | What each option buys, tied to evidence: bug classes removed, measured performance headroom, maintenance cost, and who can contribute. |
+| `skeptic` | Why each option would fail: scope, interop, ecosystem gaps, upstream churn, licensing, and capacity. Proposes kill criteria. |
+| `prototyper` | A spike that ports one representative module in a disposable checkout and measures effort, speed, and parity. Writes `research/spikes/<name>.md`. |
+| `decision-architect` | `research/OPTIONS.md` and `research/ROADMAP.md`: every option against doing nothing, a recommendation, and phases that each deliver value on their own. |
+
 ## Spec authors
 
 These write spec files, not reports. One agent per epic, story, or story's

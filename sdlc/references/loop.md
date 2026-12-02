@@ -10,6 +10,8 @@ between those commands. `$SDLC` means `python3 $KIT/bin/sdlc`.
 | --- | --- | --- | --- |
 | `O` | sdlc-orient | research | the whole repository |
 | `R` | sdlc-review | research | the whole repository, a path set, or changes since a revision |
+| `E` | sdlc-research | research | the repository, or a path set, with URLs allowed as evidence |
+| `D` | sdlc-research | fix | the decision dossier: options, roadmap, and spike reports |
 | `S` | sdlc-spec-review | fix | one epic's spec files and `INDEX.md` |
 | `T` | sdlc-task | fix | the working-copy change for one task |
 | `X` | sdlc-close | fix | everything an epic changed since its base revision |

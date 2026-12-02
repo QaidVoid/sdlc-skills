@@ -3,6 +3,9 @@
 # never invalidates reports.
 
 schema = "sdlc-config/2"
+# research: explore a big decision, such as rewriting a large project.
+#   Evidence, spikes, options against doing nothing, a phased roadmap, and
+#   a decision by the user. Nothing is changed.
 # review: orientation and a deep review, then stop. Nothing is changed.
 # build: brief, orientation, spec, tasks. audit: adds a deep review first.
 # rewrite: a reimplementation in a new language or framework. Adds the
@@ -45,6 +48,9 @@ rounds_max = 3
 block_on = ["critical", "major"]
 scouts = ["cartographer", "pipewright", "toolsmith", "warden"]
 researchers = ["atlas", "bugcatcher", "sentinel", "racewatch", "errorkeeper", "apiguard", "testprobe", "perfwatch", "supply"]
+# Research mode: explorers gather evidence, decision critics attack the dossier.
+explorers = ["surveyor", "prior-art", "valuer", "skeptic"]
+decision_critics = ["skeptic", "valuer", "adversary"]
 spec_critics = ["spec-logic", "spec-coverage", "spec-testability", "spec-consistency"]
 close_critics = ["integration", "correctness", "design", "perf", "adversary"]
 # Added to task and close critics when a changed path matches manifest_globs.

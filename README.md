@@ -14,7 +14,7 @@ Copy every skill directory into one skills directory:
 
 ```
 cp -r sdlc sdlc-orient sdlc-review sdlc-spec sdlc-spec-review \
-      sdlc-gates sdlc-task sdlc-commit sdlc-close sdlc-pr \
+      sdlc-gates sdlc-task sdlc-commit sdlc-close sdlc-pr sdlc-research \
       ~/.config/kage/skills/
 python3 ~/.config/kage/skills/sdlc/bin/sdlc check-install ~/.config/kage/skills
 ```
@@ -63,6 +63,7 @@ action.
 | `sdlc` | Entry point. Initializes, resumes, sequences phases. | `.sdlc/HANDOFF.md` |
 | `sdlc-orient` | Cited repository map from verified scout claims. | `.sdlc/ORIENTATION.md` |
 | `sdlc-review` | Deep review in audit mode or on request. | `.sdlc/review/` |
+| `sdlc-research` | Evidence, spikes, options, and a roadmap for a big decision. | `.sdlc/research/` |
 | `sdlc-spec` | Epics, stories, and tasks with scope, interface, risk, and dependencies. | `.sdlc/specs/` |
 | `sdlc-spec-review` | Spec critics per epic until no blocking finding remains. | epic status `clean` |
 | `sdlc-gates` | Baseline run of every gate command. Pre-existing failures become advisory. | `.sdlc/VERIFY.md` |
@@ -107,6 +108,12 @@ action.
   hand-drawn SVG logo, a custom home page, and a signature component.
   Every code example on it is verified. See
   `sdlc/references/docs-site.md`.
+- **Research before big changes.** `research` mode decides whether and how
+  to make a large change, such as rewriting a big project, before any work
+  starts. Explorers gather verified evidence, spikes port one representative
+  module to measure the real cost, and every option is compared against
+  doing nothing. A phased roadmap has exit and kill criteria, critics attack
+  the plan, and the user decides.
 - **Migrations.** `rewrite` mode covers a new language or framework, such
   as Go to Rust or GPUI to egui. A migration plan maps every observable
   behavior of the original to a fate, and `status` blocks until each one is

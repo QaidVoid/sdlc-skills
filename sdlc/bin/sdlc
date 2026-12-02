@@ -38,14 +38,19 @@ except ImportError:
 
 KIT = Path(__file__).resolve().parent.parent
 STATE = ".sdlc"
-RUN_KINDS = {"O": "orient", "R": "review", "S": "spec-review", "T": "task", "X": "close"}
-RESEARCH_KINDS = {"O", "R"}
+RUN_KINDS = {"O": "orient", "R": "review", "E": "explore", "D": "decision-review",
+             "S": "spec-review", "T": "task", "X": "close"}
+RESEARCH_KINDS = {"O", "R", "E"}
+URL_REF = re.compile(r"^https?://\S+$")
+OPTION_FIELDS = ("Value", "Cost", "Risk", "Reversibility", "First value", "Evidence")
+PHASE_FIELDS = ("Delivers", "Exit criteria", "Kill criteria")
+DECISION_MODES = ("build", "rewrite", "audit", "none")
 SEVERITIES = ("critical", "major", "minor", "nit", "info")
 TOOL_KEYS = {"test_focused", "mutate", "e2e", "bench", "size"}
 MEASURE_KEYS = ("bench", "size")
 TASK_STATES = ("queued", "tests", "implementing", "reviewing", "clean", "committed", "blocked")
 ACTIVE_STATES = {"tests", "implementing", "reviewing"}
-MODES = ("build", "audit", "rewrite", "review")
+MODES = ("build", "audit", "rewrite", "review", "research")
 EPIC_STATES = ("draft", "review", "clean", "closing", "done", "blocked")
 STRING_KEYS = {"commit", "base_rev", "url", "id", "epic", "story"}
 STATUS_BY_KIND = {
@@ -355,7 +360,8 @@ def read_manifest(path: Path) -> dict[str, tuple[str, int]]:
     return entries
 
 
-AREAS = {"atlas": "architecture", "bugcatcher": "correctness", "sentinel": "security",
+AREAS = {"surveyor": "shape", "prior-art": "prior-art", "valuer": "value", "skeptic": "risks",
+         "atlas": "architecture", "bugcatcher": "correctness", "sentinel": "security",
          "racewatch": "concurrency", "errorkeeper": "error-handling", "apiguard": "api",
          "testprobe": "tests", "perfwatch": "performance", "supply": "dependencies"}
 SUMMARY_PLACEHOLDER = ("<Write three to six sentences: the overall state, the riskiest areas, "
@@ -801,6 +807,113 @@ def pr_coverage(root: Path) -> tuple[set[str], set[str]]:
     return tasks, epics
 
 
+def research_dir(root: Path) -> Path:
+    return root / STATE / "research"
+
+
+def labelled_sections(text: str, prefix: str) -> dict[str, str]:
+    pattern = rf"^## {prefix}\s*(.+?)\s*$(.*?)(?=^## |\Z)"
+    return {m.group(1): m.group(2) for m in re.finditer(pattern, text, re.MULTILINE | re.DOTALL)}
+
+
+def has_label(body: str, label: str) -> bool:
+    return bool(re.search(rf"(?im)^\s*(?:[-*]\s+)?(?:\*\*)?{re.escape(label)}(?::\*\*|\*\*:|:)\s*\S",
+                          body))
+
+
+def research_problems(root: Path) -> list[str]:
+    """Check the decision dossier: options against a do-nothing baseline, and a phased roadmap."""
+    folder = research_dir(root)
+    problems = []
+    options_path, roadmap_path = folder / "OPTIONS.md", folder / "ROADMAP.md"
+    for path in (options_path, roadmap_path):
+        if not path.is_file():
+            problems.append(f"{relpath(root, path)} is required")
+        elif PLACEHOLDER.search(path.read_text(encoding="utf-8")):
+            problems.append(f"{relpath(root, path)}: unfilled <placeholder> left")
+    if problems:
+        return problems
+    text = options_path.read_text(encoding="utf-8")
+    label = relpath(root, options_path)
+    for title in ("Question", "Recommendation"):
+        if not md_section(text, title):
+            problems.append(f"{label}: section {title} is missing or empty")
+    options = labelled_sections(text, "Option:")
+    if len(options) < 2:
+        problems.append(f"{label}: compare at least two options under `## Option: <name>`")
+    if not any(re.search(r"do nothing|status quo|keep as is", n, re.IGNORECASE) for n in options):
+        problems.append(f"{label}: include a Do nothing option as the baseline")
+    for name, body in options.items():
+        missing = [f for f in OPTION_FIELDS if not has_label(body, f)]
+        if missing:
+            problems.append(f"{label}: option {name} lacks {', '.join(missing)}")
+    roadmap = roadmap_path.read_text(encoding="utf-8")
+    label = relpath(root, roadmap_path)
+    phases = labelled_sections(roadmap, r"(?=Phase\s+\d)")
+    if not phases:
+        problems.append(f"{label}: add at least one `## Phase 1: <name>` section")
+    for name, body in phases.items():
+        missing = [f for f in PHASE_FIELDS if not has_label(body, f)]
+        if missing:
+            problems.append(f"{label}: {name} lacks {', '.join(missing)}")
+    for path in (options_path, roadmap_path):
+        problems.extend(prose_problems(markdown_body(path), None, relpath(root, path)))
+    return problems
+
+
+def dossier_reviewed(root: Path) -> bool:
+    """True when the latest decision review completed and the dossier is unchanged since."""
+    runs = [p for p in sorted(runs_dir(root).glob("D[0-9][0-9][0-9][0-9]-*")) if p.is_dir()]
+    if not runs or not round_dirs(runs[-1]):
+        return False
+    last = round_dirs(runs[-1])[-1]
+    reconciled = last / "RECONCILED.md"
+    if not reconciled.is_file() or read_frontmatter(reconciled).get("verdict") != "COMPLETE":
+        return False
+    manifest = read_manifest(last / "baseline.sha256")
+    subject = lines_of((last / "subject.txt").read_text(encoding="utf-8"))
+    return all((root / s).is_file() and s in manifest and digest_file(root / s)[0] == manifest[s][0]
+               for s in subject)
+
+
+def decision_problems(root: Path) -> list[str]:
+    path = research_dir(root) / "DECISION.md"
+    data = read_frontmatter(path)
+    label = relpath(root, path)
+    options = {n.lower() for n in labelled_sections(
+        (research_dir(root) / "OPTIONS.md").read_text(encoding="utf-8"), "Option:")}
+    problems = []
+    if str(data.get("option", "")).lower() not in options:
+        problems.append(f"{label}: option must name an option in OPTIONS.md")
+    if data.get("mode") not in DECISION_MODES:
+        problems.append(f"{label}: mode must be one of {', '.join(DECISION_MODES)}")
+    if data.get("decided_by") != "user":
+        problems.append(f"{label}: decided_by must be user. Only the user makes this decision")
+    return problems
+
+
+def research_phase(root: Path) -> tuple[str, str | None, str, list[str]]:
+    evidence = research_dir(root) / "evidence" / "INDEX.md"
+    if not evidence.is_file() or PLACEHOLDER.search(evidence.read_text(encoding="utf-8")):
+        return "explore", None, "invoke sdlc-research to gather and verify evidence", []
+    problems = research_problems(root)
+    if problems:
+        return "dossier", None, "write or fix the dossier in research/", problems
+    if not dossier_reviewed(root):
+        return "dossier-review", None, "invoke sdlc-research to review the dossier", []
+    if not (research_dir(root) / "DECISION.md").is_file():
+        return ("decide", None, "present the options to the user and record their choice in "
+                "research/DECISION.md", [])
+    problems = decision_problems(root)
+    if problems:
+        return "decide", None, "fix research/DECISION.md", problems
+    data = read_frontmatter(research_dir(root) / "DECISION.md")
+    if data["mode"] == "none":
+        return "done", None, "the user chose not to proceed. Summarize the dossier", []
+    return ("done", None, f"run `sdlc new-cycle --mode {data['mode']}` and write the brief for "
+            f"phase 1 of the roadmap", [])
+
+
 def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
     """Derive the current phase, its target, the next action, and blocking problems."""
     st = root / STATE
@@ -818,6 +931,8 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
         return "brief", f"{STATE}/BRIEF.md", "write the user's request into the brief", []
     if not (st / "ORIENTATION.md").is_file():
         return "orient", None, "invoke sdlc-orient", []
+    if mode == "research":
+        return research_phase(root)
     if mode == "review":
         if not review_done(root):
             return "review", None, "invoke sdlc-review", []
@@ -876,6 +991,9 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
     if parked or any(t.get("status") in ("queued", "blocked") for t in tasks):
         return ("blocked", None,
                 f"nothing runnable remains. Report the parked work in {STATE}/BLOCKED.md", [])
+    if (research_dir(root) / "ROADMAP.md").is_file():
+        return ("done", None, "summarize the cycle, then check the exit and kill criteria in "
+                "research/ROADMAP.md with the user before the next phase", [])
     return "done", None, "summarize commits, FOLLOWUPS.md, and DECISIONS.md for the user", []
 
 
@@ -1036,10 +1154,18 @@ def cmd_new_run(args: argparse.Namespace) -> int:
                            "epic's first task starts")
             run["since"] = str(base)
             slug = f"{str(epic.get('id', 'epic')).lower()}-close"
-    elif kind == "R":
-        slug = args.slug or "review"
+    elif kind in ("R", "E"):
+        slug = args.slug or ("review" if kind == "R" else "explore")
         if args.subject:
             run["subject"] = expand_paths(root, vcs, args.subject)
+    elif kind == "D":
+        files = [research_dir(root) / n for n in ("OPTIONS.md", "ROADMAP.md")]
+        files += sorted((research_dir(root) / "spikes").glob("*.md"))
+        missing = [relpath(root, f) for f in files if not f.is_file()]
+        if missing:
+            raise Fail(f"the dossier is incomplete: {', '.join(missing)} missing")
+        run["subject"] = [relpath(root, f) for f in files]
+        slug = "dossier"
     else:
         slug = "orientation"
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug):
@@ -1093,6 +1219,10 @@ def round_roles(root: Path, cfg: dict, run: dict, subject_changes: list[str]) ->
         roles = list(review.get("scouts", []))
     elif kind == "R":
         roles = list(review.get("researchers", []))
+    elif kind == "E":
+        roles = list(review.get("explorers", []))
+    elif kind == "D":
+        roles = list(review.get("decision_critics", []))
     elif kind == "S":
         roles = list(review.get("spec_critics", []))
     elif kind == "X":
@@ -1422,6 +1552,8 @@ def quote_at(qlines: list[str], window: list[str]) -> bool:
 def check_citation(errs: list[str], label: str, ref, quote, rnd: Round) -> None:
     if not isinstance(ref, str) or not isinstance(quote, str) or not quote.strip():
         errs.append(f"{label}: ref and a non-empty quote are required")
+        return
+    if rnd.kind == "E" and URL_REF.match(ref.strip()):
         return
     match = REF.match(ref.strip())
     if not match:
@@ -2070,8 +2202,8 @@ def cmd_review_report(args: argparse.Namespace) -> int:
     """Render a completed review round into .sdlc/review/: an index plus one file per area."""
     root = find_root(args.root)
     rnd = Round(root, find_round_dir(Path(args.round)))
-    if rnd.kind != "R":
-        raise Fail("review-report renders deep review runs only")
+    if rnd.kind not in ("R", "E"):
+        raise Fail("review-report renders review and explore runs only")
     result = analyze(rnd)
     if result["verdict"] != "COMPLETE":
         raise Fail(f"the round reconciles to {result['verdict']}, not COMPLETE")
@@ -2101,7 +2233,7 @@ def cmd_review_report(args: argparse.Namespace) -> int:
     for item in kept:
         item["also"] = [o["key"] for o in kept if o["ref"] == item["ref"] and o is not item]
     rank = {s: n for n, s in enumerate(SEVERITIES)}
-    out = root / STATE / "review"
+    out = root / STATE / "review" if rnd.kind == "R" else research_dir(root) / "evidence"
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
@@ -2400,7 +2532,7 @@ def cmd_tmp(args: argparse.Namespace) -> int:
         if vcs == "jj":
             for line in lines_of(capture(["jj", "workspace", "list"], root, check=False)):
                 name = line.split(":", 1)[0].strip()
-                if name.startswith("sdlc-gates-"):
+                if name.startswith(("sdlc-gates-", "sdlc-spike-")):
                     capture(["jj", "workspace", "forget", name], root, check=False)
         shutil.rmtree(scratch_dir(root), ignore_errors=True)
         if vcs == "git":
@@ -2440,6 +2572,8 @@ def cmd_new_cycle(args: argparse.Namespace) -> int:
              "gates"]
     if committed:
         names.append("ORIENTATION.md")
+    if args.mode == "research":
+        names.append("research")
     moved = []
     for name in names:
         if (st / name).exists():
@@ -2461,6 +2595,35 @@ def cmd_new_cycle(args: argparse.Namespace) -> int:
     print(f"cycle: {nxt['cycle']}  mode: {args.mode}  first epic: E{nxt['first_epic']:02d}")
     if not committed and (st / "ORIENTATION.md").is_file():
         print("kept ORIENTATION.md: the archived cycle committed no code")
+    return 0
+
+
+def cmd_spike(args: argparse.Namespace) -> int:
+    """Create a disposable checkout of the base revision for a prototype, or drop it."""
+    root = find_root(args.root)
+    vcs = detect_vcs(root)
+    if vcs == "none":
+        raise Fail("spikes need jj or git")
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", args.name):
+        raise Fail(f"name must be lowercase words joined by hyphens, got {args.name!r}")
+    path = scratch_dir(root) / f"spike-{args.name}"
+    workspace = f"sdlc-spike-{args.name}"
+    if args.drop:
+        if vcs == "jj":
+            capture(["jj", "workspace", "forget", workspace], root, check=False)
+        else:
+            capture(["git", "worktree", "remove", "--force", str(path)], root, check=False)
+        shutil.rmtree(path, ignore_errors=True)
+        print(f"dropped {relpath(root, path)}")
+        return 0
+    if path.exists():
+        raise Fail(f"{relpath(root, path)} already exists. Drop it first")
+    scratch_dir(root).mkdir(parents=True, exist_ok=True)
+    if vcs == "jj":
+        capture(["jj", "workspace", "add", "--name", workspace, "-r", "@-", str(path)], root)
+    else:
+        capture(["git", "worktree", "add", "--detach", str(path), "HEAD"], root)
+    print(path)
     return 0
 
 
@@ -2520,7 +2683,7 @@ def cmd_check_install(args: argparse.Namespace) -> int:
     """Verify an installed pack: skills, names, $KIT references, roles, and the CLI."""
     skills = Path(args.skills_dir).resolve()
     names = ("sdlc", "sdlc-orient", "sdlc-review", "sdlc-spec", "sdlc-spec-review",
-             "sdlc-gates", "sdlc-task", "sdlc-commit", "sdlc-close", "sdlc-pr")
+             "sdlc-gates", "sdlc-task", "sdlc-commit", "sdlc-close", "sdlc-pr", "sdlc-research")
     kit = skills / "sdlc"
     problems = []
     docs = []
@@ -2556,7 +2719,7 @@ def cmd_check_install(args: argparse.Namespace) -> int:
         review = tomllib.loads(template.read_text(encoding="utf-8")).get("review", {})
         named = set()
         for key in ("scouts", "researchers", "spec_critics", "close_critics", "conditional_critics",
-                    "docs_critics"):
+                    "docs_critics", "explorers", "decision_critics"):
             named.update(review.get(key, []))
         for tier in review.get("task_critics", {}).values():
             named.update(tier)
@@ -2630,6 +2793,9 @@ def main() -> int:
     p = add("new-cycle", cmd_new_cycle, "archive finished work and start the next piece")
     p.add_argument("--mode", required=True, help=f"one of {', '.join(MODES)}")
     p.add_argument("--force", action="store_true", help="archive unfinished tasks too")
+    p = add("spike", cmd_spike, "create or drop a disposable checkout for a prototype")
+    p.add_argument("name")
+    p.add_argument("--drop", action="store_true")
     p = add("tmp", cmd_tmp, "print a fresh scratch directory under .sdlc/tmp")
     p.add_argument("name", nargs="?", help="short prefix for the directory")
     p.add_argument("--clean", action="store_true", help="remove every scratch directory")

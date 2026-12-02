@@ -96,6 +96,93 @@ code.>
 bandwidth or the minimum system calls.>
 ```
 
+## .sdlc/research/OPTIONS.md
+
+Written by the `decision-architect` in research mode. `sdlc status` checks
+the sections, the do-nothing baseline, and every option's fields.
+
+```markdown
+---
+schema: sdlc-options/1
+---
+
+# Options
+
+## Question
+
+<The decision, in one or two sentences.>
+
+## Option: Do nothing
+
+- **Value:** <What staying as is keeps, and what it costs over time.>
+- **Cost:** <Usually none now. Name the ongoing cost.>
+- **Risk:** <What gets worse if nothing changes.>
+- **Reversibility:** <Fully reversible.>
+- **First value:** <None, or the value of the time saved.>
+- **Evidence:** <Finding keys and spike names.>
+
+## Option: <Name>
+
+- **Value:** <What it buys, tied to findings.>
+- **Cost:** <A range, with its basis: size numbers times the spike's rate.>
+- **Risk:** <What could sink it, and the mitigation.>
+- **Reversibility:** <How far in it can still be undone.>
+- **First value:** <When the first useful result lands.>
+- **Evidence:** <Finding keys and spike names.>
+
+## Recommendation
+
+<One option, why, and the confidence.>
+```
+
+## .sdlc/research/ROADMAP.md
+
+```markdown
+---
+schema: sdlc-roadmap/1
+---
+
+# Roadmap: <recommended option>
+
+## Phase 1: <name>
+
+- **Delivers:** <Value that stands on its own if the plan stops here.>
+- **Exit criteria:** <Measured results that show the phase worked.>
+- **Kill criteria:** <Results that mean stop or change course.>
+```
+
+## .sdlc/research/DECISION.md
+
+Written by the orchestrator from the user's answer, never on its own.
+
+```markdown
+---
+schema: sdlc-decision/1
+option: <option name from OPTIONS.md>
+mode: rewrite
+decided_by: user
+decided: <date read from the machine>
+---
+
+# Decision
+
+<The user's choice and reasons in their words, and the scope of phase 1.>
+```
+
+## .sdlc/research/spikes/<name>.md
+
+```markdown
+# Spike: <name>
+
+## What was ported
+## Effort
+## Measurements
+## Tests that pass
+## Friction
+```
+
+Every number shows the command that produced it.
+
 ## .sdlc/specs/MIGRATION.md
 
 Required in rewrite mode. Follow `$KIT/references/migration.md`. `sdlc
