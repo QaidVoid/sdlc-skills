@@ -308,7 +308,7 @@ verdict and never overrides it.
   [Spec authors], [`epic-architect`, `storyteller`, `task-splitter`, `trace-linker` draft the spec at independent seams. `migration-architect` writes the migration plan, `perf-architect` the performance plan, and `docs-architect` the documentation plan when needed.],
   [Spec critics], [`spec-logic`, `spec-coverage`, `spec-testability`, `spec-consistency`.],
   [Task roles], [`test-author` writes failing tests. `builder` makes them pass. Critics `correctness`, `security`, `tests`, `standards`, `design`, `perf`, `integration`, `adversary`, and `supply` review. Rewrites add `parity`. Documentation tasks use `docs` and `visual`.],
-  [Research], [Explorers `surveyor`, `prior-art`, `valuer`, `skeptic` gather evidence. `prototyper` runs spikes. `decision-architect` writes the options and roadmap.],
+  [Research], [Explorers `surveyor`, `prior-art`, `demand`, `valuer`, `skeptic` gather evidence. `prototyper` runs spikes. `decision-architect` writes the options and roadmap.],
   [Shared], [`v-<role>` verifiers check findings. The `arbiter` gives final rulings.],
 )
 
@@ -538,11 +538,13 @@ nothing.]
   what a good answer must contain.
 + *Map.* Orientation maps the project. On a very large tree, it maps the
   top level and the area the decision touches.
-+ *Explore.* Four explorers gather evidence with verified citations:
++ *Explore.* Five explorers gather evidence with verified citations:
   - `surveyor` measures size and shape with commands, such as lines per
     language and module, the dependency graph, test coverage, and churn,
   - `prior-art` finds earlier attempts, comparable projects, and upstream
     plans, and may cite a URL,
+  - `demand` mines the issue tracker and discussions for what users ask
+    for and how often, and compares features with similar projects,
   - `valuer` states what each option would buy, tied to evidence,
   - `skeptic` states why each option would fail.
 
@@ -581,6 +583,20 @@ states six things, and `sdlc status` checks that each one is there:
 project better off. Each phase has *exit criteria* that show it worked and
 *kill criteria* that show the plan should stop or change. This is what
 keeps an ambitious plan from becoming an unfinished one.
+
+== Find what to build next
+
+Research mode also answers "what should this project add next?". Every
+candidate feature or improvement becomes an option, doing nothing stays the
+baseline, and the recommendation ranks a shortlist. Each roadmap phase says
+which options it ships. You pick one or several, and `DECISION.md` records
+the list.
+
+#say[Use the sdlc skill in research mode. Which features or improvements
+should this project add next? Find candidates in the open issues and
+discussions, in what comparable tools offer, and in weak spots in the code.
+Rank the ones worth doing and group them into phases that each ship
+something users notice.]
 
 == After the decision
 

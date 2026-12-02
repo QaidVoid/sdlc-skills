@@ -886,7 +886,7 @@ schema: sdlc-roadmap/1
                    "ref": "https://example.com/rewrite-postmortem", "quote": "We stopped at 40%.",
                    "impact": "A full rewrite has failed before.", "fix": "Plan phases with value."}
         p.report(rnd, "prior-art", "researcher", "COMPLETE", coverage=cover, findings=[outside])
-        for role in ("surveyor", "valuer", "skeptic"):
+        for role in ("surveyor", "demand", "valuer", "skeptic"):
             p.report(rnd, role, "researcher", "COMPLETE", coverage=cover, findings=[])
         p.report(rnd, "v-prior-art", "verifier", "COMPLETE",
                  verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "The post says so."}])
@@ -922,6 +922,13 @@ schema: sdlc-roadmap/1
         out = p.sdlc("status")
         self.assertEqual(p.field(out, "phase"), "done")
         self.assertIn("new-cycle --mode rewrite", out)
+        shortlist = decision.replace("agent", "user").replace(
+            "option: Replace one module at a time",
+            "option: [Replace one module at a time, Do nothing, Ship plugins]")
+        p.write(".sdlc/research/DECISION.md", shortlist)
+        self.assertIn("Unknown: Ship plugins", p.sdlc("status"))
+        p.write(".sdlc/research/DECISION.md", shortlist.replace(", Ship plugins", ""))
+        self.assertEqual(self.phase(), "done")
         p.write(".sdlc/research/ROADMAP.md", self.ROADMAP + "\nEdited after review.\n")
         self.assertEqual(self.phase(), "dossier-review")
         p.sdlc("new-cycle", "--mode", "rewrite")

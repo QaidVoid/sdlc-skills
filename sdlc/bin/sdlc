@@ -360,7 +360,8 @@ def read_manifest(path: Path) -> dict[str, tuple[str, int]]:
     return entries
 
 
-AREAS = {"surveyor": "shape", "prior-art": "prior-art", "valuer": "value", "skeptic": "risks",
+AREAS = {"surveyor": "shape", "prior-art": "prior-art", "demand": "demand", "valuer": "value",
+         "skeptic": "risks",
          "atlas": "architecture", "bugcatcher": "correctness", "sentinel": "security",
          "racewatch": "concurrency", "errorkeeper": "error-handling", "apiguard": "api",
          "testprobe": "tests", "perfwatch": "performance", "supply": "dependencies"}
@@ -883,8 +884,12 @@ def decision_problems(root: Path) -> list[str]:
     options = {n.lower() for n in labelled_sections(
         (research_dir(root) / "OPTIONS.md").read_text(encoding="utf-8"), "Option:")}
     problems = []
-    if str(data.get("option", "")).lower() not in options:
-        problems.append(f"{label}: option must name an option in OPTIONS.md")
+    chosen = data.get("option")
+    chosen = chosen if isinstance(chosen, list) else [chosen]
+    unknown = [str(c) for c in chosen if str(c or "").lower() not in options]
+    if not chosen or unknown:
+        problems.append(f"{label}: option must name one option in OPTIONS.md, or a list of them. "
+                        f"Unknown: {', '.join(unknown) or 'none given'}")
     if data.get("mode") not in DECISION_MODES:
         problems.append(f"{label}: mode must be one of {', '.join(DECISION_MODES)}")
     if data.get("decided_by") != "user":

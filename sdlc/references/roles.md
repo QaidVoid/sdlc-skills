@@ -83,6 +83,7 @@ and `adversary` act as critics of the dossier.
 | --- | --- |
 | `surveyor` | Size and shape, measured with commands: lines per language and module, the dependency graph, build system, test coverage, churn, and ownership. |
 | `prior-art` | Earlier attempts and comparable projects, upstream plans, and how ready the target ecosystem is, cited by URL. |
+| `demand` | What users ask for: open issues and discussions by theme, request counts and reactions, how long requests wait, and a feature comparison with comparable projects. Cites issue and page URLs. |
 | `valuer` | What each option buys, tied to evidence: bug classes removed, measured performance headroom, maintenance cost, and who can contribute. |
 | `skeptic` | Why each option would fail: scope, interop, ecosystem gaps, upstream churn, licensing, and capacity. Proposes kill criteria. |
 | `prototyper` | A spike that ports one representative module in a disposable checkout and measures effort, speed, and parity. Writes `research/spikes/<name>.md`. |

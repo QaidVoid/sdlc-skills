@@ -28,7 +28,8 @@ On a project without `.sdlc/`, run `$SDLC init --mode research`. Run
 Write the brief as the decision to make, not as work to do.
 
 - Need: the decision, such as "rewrite LLVM's optimizer in Rust, replace it
-  pass by pass, or leave it".
+  pass by pass, or leave it", or "which features should this project add
+  next". For the second kind, every candidate feature is an option.
 - Why now: what problem would justify the change.
 - Acceptance: what a good answer contains, such as "each option compared on
   value, cost, risk, and time to first value".
@@ -42,8 +43,9 @@ map the top-level structure and the area the decision touches.
 1. Run `$SDLC new-run E` with `--subject <paths>` when only part of the tree
    matters, then `$SDLC snapshot <round>`.
 2. Spawn every explorer instance in `roles.txt`: `surveyor`, `prior-art`,
-   `valuer`, `skeptic`. Findings cite `path:line`, or a URL for outside
-   facts such as an earlier rewrite attempt or an upstream plan. Numbers come
+   `demand`, `valuer`, `skeptic`. Findings cite `path:line`, or a URL for
+   outside facts such as an earlier rewrite attempt, an upstream plan, or a
+   user's request in the issue tracker. Numbers come
    from commands the explorer ran, quoted with their output.
 3. Verify, reconcile, and arbitrate as in `loop.md`.
 4. Run `$SDLC review-report <round>`. It writes `.sdlc/research/evidence/`.
@@ -84,7 +86,9 @@ nothing as the baseline. Consider at least:
 Every option states its Value, Cost, Risk, Reversibility, First value, and
 Evidence. Cost is a range with its basis: the surveyor's size numbers times
 the spike's measured rate. Value is tied to findings, never asserted. The
-Recommendation names one option, says why, and states the confidence.
+Recommendation names one option, says why, and states the confidence. When
+the question is which features or improvements to take, it ranks a
+shortlist instead, and each roadmap phase says which options it Ships.
 
 `.sdlc/research/ROADMAP.md` splits the recommended option into phases.
 Each phase Delivers value on its own, so stopping after any phase still
@@ -106,7 +110,8 @@ Editing the dossier after it completes sends status back to
 
 Present the decision to the user in a few lines: the question, the options
 with value, cost, and first value, the recommendation and its confidence,
-and the main risk. Ask which option to take. Never choose for them.
+and the main risk. Ask which option to take, or which options from a shortlist. Never choose
+for them.
 
 Record their answer in `.sdlc/research/DECISION.md` from the template,
 with `decided_by: user`, and add an entry to `DECISIONS.md`. The `mode` is

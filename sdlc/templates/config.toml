@@ -49,7 +49,7 @@ block_on = ["critical", "major"]
 scouts = ["cartographer", "pipewright", "toolsmith", "warden"]
 researchers = ["atlas", "bugcatcher", "sentinel", "racewatch", "errorkeeper", "apiguard", "testprobe", "perfwatch", "supply"]
 # Research mode: explorers gather evidence, decision critics attack the dossier.
-explorers = ["surveyor", "prior-art", "valuer", "skeptic"]
+explorers = ["surveyor", "prior-art", "demand", "valuer", "skeptic"]
 decision_critics = ["skeptic", "valuer", "adversary"]
 spec_critics = ["spec-logic", "spec-coverage", "spec-testability", "spec-consistency"]
 close_critics = ["integration", "correctness", "design", "perf", "adversary"]

@@ -132,7 +132,9 @@ schema: sdlc-options/1
 
 ## Recommendation
 
-<One option, why, and the confidence.>
+<One option, why, and the confidence. For a question about which features or
+improvements to take, a ranked shortlist of options instead, with the
+reason for each rank.>
 ```
 
 ## .sdlc/research/ROADMAP.md
@@ -142,10 +144,12 @@ schema: sdlc-options/1
 schema: sdlc-roadmap/1
 ---
 
-# Roadmap: <recommended option>
+# Roadmap: <recommendation>
 
 ## Phase 1: <name>
 
+- **Ships:** <The options this phase delivers, when the recommendation is a
+  shortlist. Omit for a single option.>
 - **Delivers:** <Value that stands on its own if the plan stops here.>
 - **Exit criteria:** <Measured results that show the phase worked.>
 - **Kill criteria:** <Results that mean stop or change course.>
@@ -158,7 +162,7 @@ Written by the orchestrator from the user's answer, never on its own.
 ```markdown
 ---
 schema: sdlc-decision/1
-option: <option name from OPTIONS.md>
+option: <option name from OPTIONS.md, or a list of names for a shortlist>
 mode: rewrite
 decided_by: user
 decided: <date read from the machine>
