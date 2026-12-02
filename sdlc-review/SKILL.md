@@ -18,7 +18,16 @@ in `.sdlc/HANDOFF.md`. `$SDLC` means `python3 $KIT/bin/sdlc`.
 Follow `$KIT/references/loop.md` for the round.
 
 When the user invokes this skill directly, they want a review and nothing
-else. On a project without `.sdlc/`, run `$SDLC init --mode review`. Review
+else. On a project without `.sdlc/`, run `$SDLC init --mode review`. On a
+folder of repositories, run `$SDLC init --workspace --mode review` instead,
+and follow the workspace section of the `sdlc` skill: every repository gets
+its own review first, then this skill reviews the folder.
+
+At a workspace root, review what no single repository shows: contracts
+between services, clients and SDKs against the services they call, auth and
+tenancy across repositories, and duplicated logic. Give the researchers
+each repository's `.sdlc/review/` as evidence, and cite it where it
+applies. Review
 mode needs no brief and no gate commands, and `sdlc status` reports `done`
 once the review is written. Use audit mode through `sdlc` only when the user
 also asks for fixes.
@@ -31,7 +40,9 @@ also asks for fixes.
    If the orientation is missing, run `sdlc-orient` first and come back.
 2. Pick the target: the whole repository, the paths the user named, or the
    changes since a revision. When the target is too large for one agent to
-   read, start one run per top-level module from the orientation.
+   read, start one run per top-level module from the orientation, such as
+   one per repository in a folder of repositories. Finish every run before
+   writing the review.
 3. Run `$SDLC new-run R --slug <slug>` with `--subject <paths>` or
    `--since <revision>` when the target is narrower than the repository.
    Then run `$SDLC snapshot <round>`.
@@ -53,8 +64,11 @@ verdict is COMPLETE.
 
 ## 4. Write the review
 
-1. Run `$SDLC review-report <round>`. It writes `.sdlc/review/` from the
-   reconciled round, and a copy in the run's `FINAL/`:
+1. Run `$SDLC review-report` with the final round of every run, such as
+   `$SDLC review-report <run-1>/round-02 <run-2>/round-01`. With several
+   runs, finding keys carry the run id, such as
+   `R0002-identity/sentinel#F001`. It writes `.sdlc/review/` from the
+   reconciled rounds, and a copy in each run's `FINAL/`:
    - `INDEX.md`: findings per area and severity, the critical and major
      findings with links, and coverage by instance and model,
    - one file per area, such as `security.md`, with every confirmed finding

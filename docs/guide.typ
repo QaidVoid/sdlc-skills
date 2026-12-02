@@ -416,7 +416,7 @@ test_author = "model-c"
   [`critic`, `adversary`], [ensemble], [Every role runs once per model. Three models give three independent `correctness` reports, and so on for every critic, scout, and researcher.],
   [`verifier`], [pool], [Each report is verified by the first listed model that differs from the model that wrote it.],
   [`builder`, `test_author`, `arbiter`], [rotation], [Round 1 uses the first model, round 2 the second, and so on. A rework round that is stuck gets a fresh model.],
-  [`author`, `prototyper`], [one model], [`author` writes specs, plans, and the research dossier. `prototyper` builds spikes. Each writes one thing, so the critics that review it supply the multi-model check.],
+  [`author`, `prototyper`, `orchestrator`], [one model], [`author` writes specs, plans, and the research dossier. `prototyper` builds spikes. `orchestrator` runs each repository in a workspace. Each does one job, so the critics that review the work supply the multi-model check.],
 )
 
 With the example above, a low-risk task round runs nine critic reports:
@@ -456,6 +456,7 @@ warns when a critic model has no different verifier model.]
   [`[docs]`], [`site`: `none` or `vitepress`. With `vitepress`, the spec plans a documentation site. See @docs-site.],
   [`[run]`], [`timeout_s` per command, and `flaky_runs`, how often new tests rerun after implementation.],
   [`[harness]`], [`max_concurrent` agents at once and `max_depth` of nesting.],
+  [`[workspace]`], [Only in a folder of repositories. `repos` lists them, largest first. `parallel` sets how many run at once. See @workspace.],
   [`[pr]`], [`cadence`: `none`, `per_task`, or `per_epic`. `publish`: the exact command, run only on your explicit request.],
   [`[dependencies]`], [`deny` list, `allow` hints, and `add_prefixes`, the package-manager commands a builder may use.],
 )
@@ -686,6 +687,11 @@ from the reconciled results, so no finding is lost in a summary:
   [`questions.md`], [Questions only you can answer.],
 )
 
+A target too big for one pass, such as a folder of many repositories, is
+reviewed as one run per module or repository. `sdlc review-report` then
+merges every run into the one `.sdlc/review/`, and each finding key carries
+its run, such as `R0002-identity/sentinel#F001`.
+
 Through the orchestrator, say "use the sdlc skill in review mode" for the
 same result.
 
@@ -913,6 +919,38 @@ are reviewed by the `docs` and `visual` critics. The `docs` and
 `docs_verify` gate keys keep the site building and every example working.
 The conventions are in `references/docs-site.md`.
 
+== A folder of many repositories <workspace>
+
+Some platforms live in many repositories side by side. Set the folder up
+once:
+
+```sh
+sdlc init --workspace --mode review
+```
+
+This finds every repository in the folder, lists them largest first under
+`[workspace] repos` in the folder's config, and gives each one its own
+`.sdlc/` with the same settings. Repositories that already have `.sdlc/`
+keep it. Then one prompt in the folder runs everything:
+
+#say[Use the sdlc skill. Review every repository in depth, then what
+crosses repositories, then research which features or improvements to
+build next.]
+
+`sdlc status` in the folder lists each repository's phase and reports
+`repos` until all of them are done or blocked. The orchestrator spawns one
+repository orchestrator per repository, `[workspace] parallel` at a time,
+and each one runs that repository's own cycle with its own researchers and
+verifiers. When every repository is finished, the folder runs its own
+cycle: an orientation built from the repositories' maps, a review of
+contracts between services, SDKs against the services they call, auth and
+tenancy across repositories, and duplicated logic, and then the research,
+which cites every repository's review.
+
+#warn[Each repository orchestrator runs up to `[harness] max_concurrent`
+agents. Raise the harness's own limit to `parallel` times that, such as
+`[agents] max_running` in kage, or the repositories wait on each other.]
+
 == Large repositories and monorepos
 
 - Snapshots record the base revision and hash only what changed. On LLVM,
@@ -980,7 +1018,7 @@ action.
 #table(
   columns: (auto, 1fr),
   [Command], [Purpose],
-  [`init`], [Create `.sdlc/` with its `.gitignore` first, then the config, brief, and logs. `--mode` sets the mode in the new config.],
+  [`init`], [Create `.sdlc/` with its `.gitignore` first, then the config, brief, and logs. `--mode` sets the mode in the new config. `--workspace` sets up a folder of repositories and each repository in it.],
   [`status`], [Print the phase, target, next action, spec problems, warnings, and task table.],
   [`config-sha`], [Print the config hash that reports carry.],
   [`base`], [Print the clean revision a task or epic starts from. Refuses a dirty working copy.],
@@ -992,7 +1030,7 @@ action.
   [`gates`], [Run every gate key on the base revision and write `VERIFY.md`.],
   [`check-report FILES`], [Validate reports and print every problem in each.],
   [`reconcile ROUND`], [Validate the round, decide the verdict, write `RECONCILED.md`, and append follow-ups.],
-  [`review-report ROUND`], [Render a completed review round into `.sdlc/review/`, with a copy in the run's `FINAL/`.],
+  [`review-report ROUNDS`], [Render the final rounds of one or more completed review runs into `.sdlc/review/`, with a copy in each run's `FINAL/`.],
   [`new-cycle --mode MODE`], [Archive the finished cycle and start the next piece of work. `--force` archives unfinished tasks too.],
   [`spike NAME`], [Create a disposable checkout under `.sdlc/tmp/` for a prototype. `--drop` removes it.],
   [`set FILE key=value`], [Change frontmatter in a task, epic, or PR draft. Accepts a task or epic id in place of a path.],

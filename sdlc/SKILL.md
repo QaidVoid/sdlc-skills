@@ -48,11 +48,16 @@ judgment calls it cannot.
 | `commit` | Invoke `sdlc-commit` for the target task. |
 | `close` | Invoke `sdlc-close` for the target epic. |
 | `pr` | Invoke `sdlc-pr` for the target. |
+| `repos` | A workspace: run its repositories. See section 3. |
 | `blocked` | Report `.sdlc/BLOCKED.md` to the user and stop. |
 | `done` | Run `$SDLC tmp --clean`. Summarize the commits, open follow-ups, and decisions for the user. In review mode, summarize `.sdlc/review/INDEX.md` and change nothing. |
 
 ## 2. Continue after a phase ends
 
+- **Review, then research.** When a review-mode run is done and the user
+  asks what to build next, set `mode = "research"` and write the research
+  brief. The orientation and `.sdlc/review/` stay, and the explorers use the
+  review's confirmed findings as evidence.
 - **Review, then fix.** When a review-mode run is done and the user asks to
   act on it, set `mode = "audit"` in `config.toml` and write the brief: what
   to fix, and in Non-goals, what to leave alone. The existing
@@ -66,7 +71,50 @@ judgment calls it cannot.
   and runs, and continues epic numbering. It also archives the orientation when the cycle committed
   code, so the map is rebuilt. Then start again from the brief.
 
-## 3. Run autonomously
+## 3. Workspaces
+
+A workspace is a folder of repositories, set up with `$SDLC init
+--workspace`. The folder's config lists the repositories under
+`[workspace] repos`. Each repository has its own `.sdlc/` and runs its own
+cycle. `sdlc status` at the folder shows every repository's phase. It
+reports `repos` until each one is done or blocked, then hands over to the
+folder's own cycle.
+
+While status says `repos`:
+
+1. Restate the user's request for one repository. A request for the whole
+   platform, such as "review everything in depth", applies to every
+   repository.
+2. Spawn one repository orchestrator per unfinished repository, on the
+   `orchestrator` model, at most `[workspace] parallel` at a time, starting
+   with status's target list. Its packet holds the repository's absolute
+   path, `$KIT`, the restated request, and these rules:
+   - invoke the `sdlc` skill for that repository and run every `$SDLC`
+     command with `--root <repository>`,
+   - spawn its own scouts, researchers, critics, and verifiers as the
+     skills say,
+   - stop when the repository's status says `done` or `blocked`, and report
+     the outcome in a few lines.
+3. When a repository orchestrator finishes, start the next one. Run
+   `$SDLC status` at the folder to see what remains.
+
+When every repository is finished, the folder's own cycle runs from status
+like any project. Its orientation is built from the repositories' maps.
+Its review covers what no single repository shows: contracts between
+services, clients and SDKs against the services they call, auth and tenancy
+across repositories, and duplicated logic. Its research uses every
+repository's review as evidence. The folder has no VCS, so it never runs
+tasks.
+
+Each repository orchestrator runs up to `[harness] max_concurrent` agents.
+The harness must allow `parallel` times that many at once, or the
+repositories wait on each other.
+
+If the user names one repository while the working directory is a
+workspace root, run that repository's cycle only. If a request says "this
+repository" at a workspace root, ask which one.
+
+## 4. Run autonomously
 
 - Continue from phase to phase without asking for approval. Stop only for
   `blocked`, `done`, a publishing request, or a question only the user can
@@ -81,7 +129,7 @@ judgment calls it cannot.
 - Disputes between agents go to the arbiter, never to the user. See
   `$KIT/references/loop.md`.
 
-## 4. Spawn children
+## 5. Spawn children
 
 - Every child prompt carries the packet in `$KIT/references/roles.md`.
   Children start with zero context.
@@ -93,14 +141,14 @@ judgment calls it cannot.
 - A fresh agent for every builder, test author, critic, verifier, and
   arbiter. Never reuse a child's context across tasks or rounds.
 
-## 5. Handoff
+## 6. Handoff
 
 After every phase and every task, rewrite `.sdlc/HANDOFF.md` from
 `$KIT/references/templates.md`. Status carries the state. The handoff
 carries what status cannot know: the kit path, the last report paths, and
 notes for the next session.
 
-## 6. Write and talk like an engineer
+## 7. Write and talk like an engineer
 
 Follow `$KIT/references/style.md` in every message and every file.
 
@@ -116,7 +164,7 @@ Follow `$KIT/references/style.md` in every message and every file.
   brief, orientation, review, handoff, decisions, blocked entries, change
   records, and PR drafts. Fix every problem it prints.
 
-## 7. Non-negotiable rules
+## 8. Non-negotiable rules
 
 - Use the detected VCS. jj comes first. Never mix jj and git commands.
 - Never push, publish, or create a pull request without an explicit request
@@ -125,6 +173,12 @@ Follow `$KIT/references/style.md` in every message and every file.
   passes.
 - Accept only results that `$SDLC reconcile` marked COMPLETE.
 - Never track or commit `.sdlc/`.
+- Never stop, kill, or signal a process you did not start, and never read
+  another agent session's files. Other sessions on the machine are not
+  yours to manage.
+- Never change VCS state while a round is open: no commit, describe, new,
+  rebase, or checkout. A snapshot depends on the working copy and its base
+  revision. The only commits are the ones `sdlc-commit` makes.
 - Never write to `/tmp` or any system temp directory, and tell every child
   the same. Scratch work goes in a directory from `$SDLC tmp <name>`, under
   `.sdlc/tmp/`. Run `$SDLC tmp --clean` after every committed task and

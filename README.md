@@ -46,6 +46,13 @@ plus one file per area, and changes nothing. To fix what it found, switch
 to audit mode. To start the next piece of work after `done`, run
 `sdlc new-cycle --mode <mode>`.
 
+## Folders of repositories
+
+`sdlc init --workspace` in a folder of repositories sets up every
+repository at once. One prompt in the folder then runs each repository's
+cycle through repository orchestrators, several at a time, and finishes
+with a folder-level pass over what crosses repositories.
+
 ## Project state
 
 Everything lives in `<project>/.sdlc/`. Its own `.gitignore` holds `*`, so

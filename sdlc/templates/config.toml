@@ -76,6 +76,8 @@ high = ["correctness", "security", "tests", "standards", "design", "perf", "inte
 #   that is stuck gets a fresh model.
 # author, prototyper: one model. author writes specs, plans, and the research
 #   dossier. prototyper builds research spikes.
+# orchestrator: one model, for the repository orchestrators a workspace
+#   spawns. Empty runs them on the harness default.
 # Example: critic = ["model-a", "model-b", "model-c"]
 builder = ""
 test_author = ""
@@ -85,6 +87,7 @@ verifier = ""
 arbiter = ""
 author = ""
 prototyper = ""
+orchestrator = ""
 
 [harness]
 max_concurrent = 6

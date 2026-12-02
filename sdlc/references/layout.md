@@ -1,6 +1,8 @@
 # Artifact layout and state
 
-All state lives in `<root>/.sdlc/`. Its `.gitignore` holds `*`, so neither
+All state lives in `<root>/.sdlc/`. In a workspace, a folder of
+repositories, the folder has its own `.sdlc/` with a `[workspace]` section
+in its config, and every repository has its own `.sdlc/` as well. Its `.gitignore` holds `*`, so neither
 jj nor git ever tracks it and no project file is edited to ignore it.
 `sdlc init` writes that `.gitignore` before anything else, so jj's automatic
 snapshot never sees the rest.

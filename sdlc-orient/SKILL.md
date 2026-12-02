@@ -26,6 +26,10 @@ Follow `$KIT/references/loop.md` for the round.
 2. Run `$SDLC new-run O`, then `$SDLC snapshot <round>`. Keep the printed
    baseline sha and roles.
 
+At a workspace root, the repositories are already mapped. The scouts read
+each repository's `.sdlc/orientation/` and map how the repositories fit
+together, citing those maps and the code.
+
 ## 2. Scout in parallel
 
 Spawn one scout per instance in `roles.txt` at once, with its assigned

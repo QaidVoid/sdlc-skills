@@ -267,12 +267,18 @@ def detect_vcs(root: Path) -> str:
 
 
 def walk_files(root: Path) -> list[str]:
+    """List files without a VCS. A nested project's .sdlc/review/ and .sdlc/orientation/ are
+    kept, so a folder of repositories can cite each repository's map and review."""
     found = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames
-                       if d not in SKIP_DIRS and not d.startswith(".")]
+        here = Path(dirpath)
+        if here.name == STATE and here != root:
+            dirnames[:] = [d for d in dirnames if d in ("review", "orientation")]
+            continue
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS
+                       and (not d.startswith(".") or (d == STATE and here != root))]
         for name in filenames:
-            found.append((Path(dirpath) / name).relative_to(root).as_posix())
+            found.append((here / name).relative_to(root).as_posix())
     return found
 
 
@@ -705,14 +711,20 @@ def finding_owner_problems(root: Path, cfg: dict) -> list[str]:
         return []
     try:
         meta = read_frontmatter(index)
-        reconciled = (runs_dir(root) / str(meta["run"]) / f"round-{int(meta['round']):02d}"
-                      / "RECONCILED.md")
+        runs = meta.get("runs") or [{"run": meta["run"], "round": meta["round"]}]
+        sources = [(str(r["run"]), runs_dir(root) / str(r["run"]) / f"round-{int(r['round']):02d}"
+                    / "RECONCILED.md") for r in runs]
     except (Fail, KeyError, TypeError, ValueError):
         return [f"{relpath(root, index)} was not written by `sdlc review-report`, so findings "
                 "cannot be traced. Regenerate it"]
-    if not reconciled.is_file():
-        return [f"{relpath(root, index)}: its round has no RECONCILED.md, so findings cannot be traced"]
-    results = read_frontmatter(reconciled).get("results") or []
+    results = []
+    for run, reconciled in sources:
+        if not reconciled.is_file():
+            return [f"{relpath(root, index)}: run {run} has no RECONCILED.md, so findings cannot "
+                    "be traced"]
+        for result in read_frontmatter(reconciled).get("results") or []:
+            key = f"{run}/{result['key']}" if len(sources) > 1 else result["key"]
+            results.append(dict(result, key=key))
     known = {r["key"] for r in results}
     needed = {r["key"] for r in results
               if r.get("state") == "confirmed" and r.get("severity") in block_on(cfg)}
@@ -959,6 +971,41 @@ def research_phase(root: Path) -> tuple[str, str | None, str, list[str]]:
             f"phase 1 of the roadmap", [])
 
 
+def workspace_repos(cfg: dict) -> list[str]:
+    repos = section(cfg, "workspace").get("repos")
+    return [str(r) for r in repos] if isinstance(repos, list) else []
+
+
+def repo_phases(root: Path, cfg: dict) -> list[tuple[str, str]]:
+    phases = []
+    for name in workspace_repos(cfg):
+        repo = root / name
+        if not (repo / STATE / "config.toml").is_file():
+            phases.append((name, "missing"))
+            continue
+        try:
+            phases.append((name, decide(repo, load_config(repo))[0]))
+        except Fail:
+            phases.append((name, "error"))
+    return phases
+
+
+def workspace_phase(root: Path, cfg: dict,
+                    phases: list[tuple[str, str]]) -> tuple[str, str | None, str, list[str]]:
+    """Gate a workspace: every repository finishes its own cycle before the folder's cycle."""
+    pending = [name for name, phase in phases if phase not in ("done", "blocked")]
+    if pending:
+        parallel = int(section(cfg, "workspace").get("parallel", 4))
+        return ("repos", ", ".join(pending[:parallel]),
+                f"run a repository orchestrator in each unfinished repository, at most {parallel} "
+                f"at a time, starting with the target. {len(pending)} remain", [])
+    phase, target, action, problems = decide(root, cfg)
+    blocked = [name for name, p in phases if p == "blocked"]
+    if blocked:
+        problems = problems + [f"repositories parked as blocked: {', '.join(blocked)}"]
+    return phase, target, action, problems
+
+
 def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
     """Derive the current phase, its target, the next action, and blocking problems."""
     st = root / STATE
@@ -1045,9 +1092,8 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
     return "done", None, "summarize commits, FOLLOWUPS.md, and DECISIONS.md for the user", []
 
 
-def cmd_init(args: argparse.Namespace) -> int:
-    """Create .sdlc/ with its self-ignoring .gitignore, config, brief, and logs."""
-    root = Path(args.root or Path.cwd()).resolve()
+def init_project(root: Path, mode: str, config_text: str | None = None) -> list[Path]:
+    """Create .sdlc/ under root, writing its .gitignore first, and return what was created."""
     st = root / STATE
     st.mkdir(exist_ok=True)
     created = []
@@ -1055,17 +1101,16 @@ def cmd_init(args: argparse.Namespace) -> int:
     if not ignore.is_file():
         ignore.write_text("*\n", encoding="utf-8")
         created.append(ignore)
-    if args.mode not in MODES:
-        raise Fail(f"mode must be one of {', '.join(MODES)}")
-    for name, source in (("config.toml", "config.toml"), ("BRIEF.md", "BRIEF.md")):
-        target = st / name
-        if not target.exists():
-            shutil.copyfile(KIT / "templates" / source, target)
-            created.append(target)
-            if name == "config.toml" and args.mode != "build":
-                text = target.read_text(encoding="utf-8")
-                target.write_text(text.replace('mode = "build"', f'mode = "{args.mode}"', 1),
-                                  encoding="utf-8")
+    config = st / "config.toml"
+    if not config.exists():
+        text = config_text or (KIT / "templates" / "config.toml").read_text(encoding="utf-8")
+        text = re.sub(r'^mode\s*=\s*"[^"]*"', f'mode = "{mode}"', text, count=1, flags=re.MULTILINE)
+        config.write_text(text, encoding="utf-8")
+        created.append(config)
+    brief = st / "BRIEF.md"
+    if not brief.exists():
+        shutil.copyfile(KIT / "templates" / "BRIEF.md", brief)
+        created.append(brief)
     for name, heading in (("DECISIONS.md", "# Decisions\n"), ("FOLLOWUPS.md", "# Follow-ups\n")):
         target = st / name
         if not target.exists():
@@ -1073,9 +1118,57 @@ def cmd_init(args: argparse.Namespace) -> int:
             created.append(target)
     for sub in ("runs", "specs"):
         (st / sub).mkdir(exist_ok=True)
-    for path in created:
+    return created
+
+
+def child_repos(root: Path) -> list[str]:
+    """List child directories that are repositories, largest first by file size."""
+    names = [d.name for d in sorted(root.iterdir()) if d.is_dir() and not d.name.startswith(".")
+             and ((d / ".jj").is_dir() or (d / ".git").exists())]
+    def size(name: str) -> int:
+        return sum((root / name / f).stat().st_size for f in walk_files(root / name)
+                   if (root / name / f).is_file())
+    return sorted(names, key=lambda n: (-size(n), n))
+
+
+WORKSPACE_TABLE = re.compile(r"^\[workspace\][ \t]*\n(?:(?!\[).*(?:\n|$))*", re.MULTILINE)
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    """Create .sdlc/ in a project, or in a folder of repositories with --workspace."""
+    root = Path(args.root or Path.cwd()).resolve()
+    if args.mode not in MODES:
+        raise Fail(f"mode must be one of {', '.join(MODES)}")
+    if not args.workspace:
+        for path in init_project(root, args.mode):
+            print(f"created {relpath(root, path)}")
+        print(f"root: {root}\nvcs: {detect_vcs(root)}")
+        return 0
+    if detect_vcs(root) != "none":
+        raise Fail("a workspace is a folder of repositories, and this folder is itself a "
+                   "repository. Run sdlc init without --workspace")
+    repos = args.repos or child_repos(root)
+    missing = [r for r in repos if not (root / r).is_dir()]
+    if missing or not repos:
+        raise Fail(f"no repositories to add: {', '.join(missing) or 'none found'}")
+    for path in init_project(root, args.mode):
         print(f"created {relpath(root, path)}")
-    print(f"root: {root}\nvcs: {detect_vcs(root)}")
+    config = root / STATE / "config.toml"
+    text = config.read_text(encoding="utf-8")
+    if not WORKSPACE_TABLE.search(text):
+        listed = ", ".join(f'"{r}"' for r in repos)
+        text = (text.rstrip() + "\n\n[workspace]\n"
+                "# Repositories in this folder, largest first. Each has its own .sdlc/.\n"
+                f"repos = [{listed}]\n"
+                "# Repositories worked on at the same time. Each runs up to\n"
+                "# [harness] max_concurrent agents of its own.\n"
+                "parallel = 4\n")
+        config.write_text(text, encoding="utf-8")
+        print(f"added [workspace] with {len(repos)} repositories")
+    repo_config = WORKSPACE_TABLE.sub("", text).rstrip() + "\n"
+    for name in repos:
+        created = init_project(root / name, args.mode, repo_config)
+        print(f"{name}: {'initialized' if created else 'kept its existing .sdlc/'}")
     return 0
 
 
@@ -1088,8 +1181,20 @@ def cmd_status(args: argparse.Namespace) -> int:
         return 0
     cfg = load_config(root)
     vcs = detect_vcs(root)
-    phase, target, action, problems = decide(root, cfg)
+    phases = repo_phases(root, cfg) if workspace_repos(cfg) else []
+    if phases:
+        phase, target, action, problems = workspace_phase(root, cfg, phases)
+    else:
+        phase, target, action, problems = decide(root, cfg)
     print(f"root: {root}\nkit: {KIT}\nvcs: {vcs}\nconfig_sha: {config_sha(cfg)}")
+    if phases:
+        counts: dict[str, int] = {}
+        for _, p in phases:
+            counts[p] = counts.get(p, 0) + 1
+        summary = ", ".join(f"{n} {p}" for p, n in sorted(counts.items()))
+        print(f"workspace: {len(phases)} repositories ({summary})")
+        for name, p in phases:
+            print(f"  {name}: {p}")
     info = cycle_info(root)
     print(f"mode: {cfg.get('mode', 'build')}\ncycle: {info['cycle']}  "
           f"first epic: E{info['first_epic']:02d}\nphase: {phase}")
@@ -2334,15 +2439,11 @@ def finding_block(item: dict) -> list[str]:
     return out
 
 
-def cmd_review_report(args: argparse.Namespace) -> int:
-    """Render a completed review round into .sdlc/review/: an index plus one file per area."""
-    root = find_root(args.root)
-    rnd = Round(root, find_round_dir(Path(args.round)))
-    if rnd.kind not in ("R", "E"):
-        raise Fail("review-report renders review and explore runs only")
+def review_items(rnd: Round, prefix: str) -> tuple[list[dict], list[tuple], list[dict]]:
+    """Collect a completed round's findings, coverage rows, and open questions, keys prefixed."""
     result = analyze(rnd)
     if result["verdict"] != "COMPLETE":
-        raise Fail(f"the round reconciles to {result['verdict']}, not COMPLETE")
+        raise Fail(f"{rnd.label(rnd.dir)} reconciles to {result['verdict']}, not COMPLETE")
     states = {r["key"]: r["state"] for r in result["results"]}
     refuted = set(result["refuted"])
     rulings = {}
@@ -2356,20 +2457,46 @@ def cmd_review_report(args: argparse.Namespace) -> int:
         verdicts = {v["id"]: v for v in (read_frontmatter(verify).get("verdicts") or [])} \
             if verify.is_file() else {}
         cov = data.get("coverage") or {}
-        coverage.append((name, info.get("model", ""), cov.get("paths") or [], cov.get("dimensions") or []))
+        coverage.append((prefix + name, info.get("model", ""), cov.get("paths") or [],
+                         cov.get("dimensions") or []))
         for finding in data.get("findings") or []:
             key = f"{name}#{finding['id']}"
             state = "refuted" if key in refuted else states.get(key)
             if state is None:
                 continue
-            items.append(dict(finding, key=key, role=info["role"], model=info.get("model", ""),
-                              state=state, verdict=verdicts.get(finding["id"]),
-                              ruling=rulings.get(key)))
+            items.append(dict(finding, key=prefix + key, role=info["role"],
+                              model=info.get("model", ""), state=state,
+                              verdict=verdicts.get(finding["id"]), ruling=rulings.get(key)))
+    questions = [dict(q, key=prefix + q["key"]) for q in result["needs_user"]]
+    return items, coverage, questions
+
+
+def cmd_review_report(args: argparse.Namespace) -> int:
+    """Render completed review or explore rounds into one report: an index plus one file per area.
+
+    Pass the final round of every run. With several runs, finding keys carry the run id, such as
+    `R0002-identity/sentinel#F001`, so the same role in two runs never collides.
+    """
+    root = find_root(args.root)
+    rounds = [Round(root, find_round_dir(Path(r))) for r in args.rounds]
+    kinds = {rnd.kind for rnd in rounds}
+    if not kinds <= {"R", "E"} or len(kinds) > 1:
+        raise Fail("review-report merges review runs or explore runs, not both or others")
+    ids = [rnd.run["id"] for rnd in rounds]
+    if len(set(ids)) != len(ids):
+        raise Fail("name each run once, by its final round")
+    multi = len(rounds) > 1
+    items, coverage, questions = [], [], []
+    for rnd in rounds:
+        found, cov, asked = review_items(rnd, f"{rnd.run['id']}/" if multi else "")
+        items += found
+        coverage += cov
+        questions += asked
     kept = [i for i in items if i["state"] != "refuted"]
     for item in kept:
         item["also"] = [o["key"] for o in kept if o["ref"] == item["ref"] and o is not item]
     rank = {s: n for n, s in enumerate(SEVERITIES)}
-    out = root / STATE / "review" if rnd.kind == "R" else research_dir(root) / "evidence"
+    out = root / STATE / "review" if kinds == {"R"} else research_dir(root) / "evidence"
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
@@ -2390,7 +2517,7 @@ def cmd_review_report(args: argparse.Namespace) -> int:
         reason = (item.get("ruling") or item.get("verdict") or {}).get("reason", "")
         lines += [f"- `{item['key']}` at `{item['ref']}`: {item['claim']}", f"  Refuted: {reason}"]
     (out / "refuted.md").write_text("\n".join(lines + [""]), encoding="utf-8")
-    lines = ["# Open questions", ""] + [f"- `{q['key']}`: {q['reason']}" for q in result["needs_user"]]
+    lines = ["# Open questions", ""] + [f"- `{q['key']}`: {q['reason']}" for q in questions]
     (out / "questions.md").write_text("\n".join(lines + [""]), encoding="utf-8")
     counts = ["| Area | Critical | Major | Minor | Nit |", "| --- | --- | --- | --- | --- |"]
     for area, group in areas.items():
@@ -2407,21 +2534,24 @@ def cmd_review_report(args: argparse.Namespace) -> int:
     cover = ["| Instance | Model | Paths | Dimensions |", "| --- | --- | --- | --- |"]
     cover += [f"| `{n}` | {cell(m) or '-'} | {cell(', '.join(map(str, p)))} | {cell(', '.join(map(str, d)))} |"
               for n, m, p, d in coverage]
-    meta = {"schema": "sdlc-review/3", "run": rnd.run["id"], "round": rnd.number,
-            "baseline": rnd.baseline, "generated": now()}
+    runs = [{"run": rnd.run["id"], "round": rnd.number, "baseline": rnd.baseline} for rnd in rounds]
+    meta = {"schema": "sdlc-review/4", "runs": runs, "generated": now()}
+    if not multi:
+        meta.update(runs[0])
     body = ["", "# Review", "", "## Summary", "", SUMMARY_PLACEHOLDER, "",
             "## Findings by area", ""] + counts + [
             "", "## Critical and major", ""] + (blocking if len(blocking) > 2 else ["None."]) + [
             "", f"Refuted: {len(refuted_items)}, in [refuted.md](refuted.md). "
-            f"Open questions: {len(result['needs_user'])}, in [questions.md](questions.md).",
+            f"Open questions: {len(questions)}, in [questions.md](questions.md).",
             "", "## Coverage", ""] + cover + [""]
     write_frontmatter(out / "INDEX.md", meta, "\n".join(body))
-    final = rnd.run_dir / "FINAL"
-    if final.exists():
-        shutil.rmtree(final)
-    shutil.copytree(out, final)
-    print(f"written: {relpath(root, out)} ({len(areas)} areas, {len(kept)} findings, "
-          f"{len(refuted_items)} refuted)")
+    for rnd in rounds:
+        final = rnd.run_dir / "FINAL"
+        if final.exists():
+            shutil.rmtree(final)
+        shutil.copytree(out, final)
+    print(f"written: {relpath(root, out)} ({len(rounds)} runs, {len(areas)} areas, "
+          f"{len(kept)} findings, {len(refuted_items)} refuted)")
     print("next: replace the Summary placeholder in INDEX.md, then run lint-prose on it")
     return 0
 
@@ -2892,8 +3022,11 @@ def main() -> int:
         p.set_defaults(func=func)
         return p
 
-    p = add("init", cmd_init, "create .sdlc/ in the project root")
+    p = add("init", cmd_init, "create .sdlc/ in the project root, or in a folder of repositories")
     p.add_argument("--mode", default="build", help=f"one of {', '.join(MODES)}")
+    p.add_argument("--workspace", action="store_true",
+                   help="treat the folder as a workspace of repositories, each with its own .sdlc/")
+    p.add_argument("--repos", nargs="+", help="with --workspace, the repositories to include")
     add("status", cmd_status, "print the current phase and next action")
     add("config-sha", cmd_config_sha, "print the config hash reports must carry")
     add("base", cmd_base, "print the clean revision a task or epic starts from")
@@ -2925,8 +3058,9 @@ def main() -> int:
     add("gates", cmd_gates, "run gate commands on the baseline and write VERIFY.md")
     p = add("check-report", cmd_check_report, "validate reports")
     p.add_argument("reports", nargs="+")
-    p = add("review-report", cmd_review_report, "render a completed review into .sdlc/review/")
-    p.add_argument("round")
+    p = add("review-report", cmd_review_report,
+            "render completed review or explore rounds into one report")
+    p.add_argument("rounds", nargs="+", help="the final round of each run to include")
     p = add("reconcile", cmd_reconcile, "compute a round's verdict and write RECONCILED.md")
     p.add_argument("round")
     p = add("set", cmd_set, "set frontmatter keys in a task, epic, or draft")

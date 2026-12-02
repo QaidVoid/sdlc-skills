@@ -48,7 +48,8 @@ map the top-level structure and the area the decision touches.
    user's request in the issue tracker. Numbers come
    from commands the explorer ran, quoted with their output.
 3. Verify, reconcile, and arbitrate as in `loop.md`.
-4. Run `$SDLC review-report <round>`. It writes `.sdlc/research/evidence/`.
+4. Run `$SDLC review-report` with the final round of every explore run. It
+   writes `.sdlc/research/evidence/`.
    Replace the Summary placeholder in its `INDEX.md`.
 
 ## 3. Spike the promising options

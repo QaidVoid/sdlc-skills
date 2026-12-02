@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -895,6 +896,145 @@ class ReviewReport(unittest.TestCase):
         out = p.sdlc("status")
         self.assertNotIn("has no owner", out)
         self.assertIn("unknown finding atlas#F009", out)
+
+
+class FolderOfRepos(unittest.TestCase):
+    def test_folder_snapshot_includes_each_repos_review_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["python3", str(CLI), "init", "--root", tmp, "--mode", "review"],
+                           check=True, capture_output=True)
+            for name, text in (("svc/src/app.py", "x = 1\n"), ("svc/.sdlc/review/INDEX.md", "# Review\n"),
+                               ("svc/.sdlc/orientation/INDEX.md", "# Map\n"),
+                               ("svc/.sdlc/review/security.md", "# Security\n"),
+                               ("svc/.sdlc/config.toml", "mode = 'review'\n"),
+                               ("svc/.sdlc/runs/R0001-x/run.json", "{}\n"), ("svc/.git/HEAD", "ref\n")):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            out = subprocess.run(["python3", str(CLI), "new-run", "R", "--root", tmp],
+                                 capture_output=True, text=True, check=True).stdout
+            rnd = root / next(line.split(": ", 1)[1] for line in out.splitlines()
+                              if line.startswith("round: "))
+            subprocess.run(["python3", str(CLI), "snapshot", str(rnd), "--root", tmp],
+                           capture_output=True, text=True, check=True)
+            files = sorted(json.loads((rnd / "snapshot.json").read_text())["files"])
+            self.assertEqual(files, ["svc/.sdlc/orientation/INDEX.md", "svc/.sdlc/review/INDEX.md",
+                                     "svc/.sdlc/review/security.md", "svc/src/app.py"])
+
+
+class Workspace(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "repos"
+        self.root.mkdir()
+        jj_config = Path(self.tmp.name) / "jj.toml"
+        jj_config.write_text('[user]\nname = "Test"\nemail = "test@example.com"\n')
+        self.env = dict(os.environ, JJ_CONFIG=str(jj_config))
+        for name, size in (("small", 1), ("big", 50)):
+            repo = self.root / name
+            repo.mkdir()
+            (repo / "main.py").write_text("x = 1\n" * size)
+            subprocess.run(["jj", "git", "init"], cwd=repo, env=self.env, capture_output=True, check=True)
+        (self.root / "notes").mkdir()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def sdlc(self, *args: str, cwd: Path | None = None, code: int = 0) -> str:
+        proc = subprocess.run(["python3", str(CLI), *args], cwd=cwd or self.root, env=self.env,
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, code, proc.stdout + proc.stderr)
+        return proc.stdout + proc.stderr
+
+    def test_workspace_sets_up_every_repository_and_gates_the_folder(self) -> None:
+        out = self.sdlc("init", "--workspace", "--mode", "review")
+        self.assertIn("added [workspace] with 2 repositories", out)
+        config = tomllib.loads((self.root / ".sdlc/config.toml").read_text())
+        self.assertEqual(config["workspace"]["repos"], ["big", "small"])
+        for name in ("big", "small"):
+            repo_config = (self.root / name / ".sdlc/config.toml").read_text()
+            self.assertNotIn("[workspace]", repo_config)
+            self.assertIn('mode = "review"', repo_config)
+            tracked = subprocess.run(["jj", "file", "list"], cwd=self.root / name, env=self.env,
+                                     capture_output=True, text=True).stdout
+            self.assertNotIn(".sdlc", tracked)
+        self.assertFalse((self.root / "notes/.sdlc").exists())
+        self.assertIn("kept its existing .sdlc/", self.sdlc("init", "--workspace", "--mode", "review"))
+        status = self.sdlc("status")
+        self.assertIn("workspace: 2 repositories (2 orient)", status)
+        self.assertIn("phase: repos", status)
+        self.assertIn("target: big, small", status)
+        for name in ("big", "small"):
+            state = self.root / name / ".sdlc"
+            (state / "orientation").mkdir()
+            (state / "orientation/INDEX.md").write_text("# Map\n")
+            (state / "review").mkdir()
+            (state / "review/INDEX.md").write_text("# Review\n\nNothing blocking.\n")
+        status = self.sdlc("status")
+        self.assertIn("(2 done)", status)
+        self.assertIn("phase: orient", status)
+
+    def test_workspace_refuses_a_repository_root(self) -> None:
+        out = self.sdlc("init", "--workspace", "--root", str(self.root / "big"), code=2)
+        self.assertIn("is itself a repository", out)
+
+
+class ReviewMerge(unittest.TestCase):
+    def setUp(self) -> None:
+        self.p = Project("jj")
+        config = self.p.root / ".sdlc/config.toml"
+        text = config.read_text().replace('mode = "build"', 'mode = "review"')
+        text = "\n".join('researchers = ["sentinel", "bugcatcher"]' if line.startswith("researchers =")
+                         else line for line in text.splitlines())
+        config.write_text(text + "\n")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def review_run(self, slug: str, subject: str, ref: str, quote: str) -> Path:
+        p = self.p
+        rnd = p.root / p.field(p.sdlc("new-run", "R", "--slug", slug, "--subject", subject), "round")
+        p.sdlc("snapshot", str(rnd))
+        cover = {"paths": [subject], "dimensions": ["d"]}
+        finding = {"id": "F001", "severity": "major", "claim": f"Defect in {subject}.", "ref": ref,
+                   "quote": quote, "impact": "Callers break.", "fix": "Fix it."}
+        p.report(rnd, "sentinel", "researcher", "COMPLETE", coverage=cover, findings=[finding])
+        p.report(rnd, "bugcatcher", "researcher", "COMPLETE", coverage=cover, findings=[])
+        p.report(rnd, "v-sentinel", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "Seen."}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+        return rnd
+
+    def test_several_runs_merge_into_one_review(self) -> None:
+        p = self.p
+        core = self.review_run("core", "src", "src/lib.py:2", "return 0")
+        docs = self.review_run("docs", "README.md", "README.md:1", "project")
+        self.assertIn("name each run once", p.sdlc("review-report", str(core), str(core), code=2))
+        out = p.sdlc("review-report", str(core), str(docs))
+        self.assertIn("2 runs", out)
+        review = p.root / ".sdlc/review"
+        security = (review / "security.md").read_text()
+        self.assertIn("`R0001-core/sentinel#F001`", security)
+        self.assertIn("`R0002-docs/sentinel#F001`", security)
+        index = (review / "INDEX.md").read_text()
+        meta = yaml.safe_load(index.split("---\n")[1])
+        self.assertEqual([r["run"] for r in meta["runs"]], ["R0001-core", "R0002-docs"])
+        self.assertIn("`R0002-docs/bugcatcher`", index)
+        for rnd in (core, docs):
+            self.assertTrue((rnd.parent / "FINAL" / "INDEX.md").is_file())
+        (review / "INDEX.md").write_text(index.replace(
+            index.split("## Summary\n\n")[1].split("\n")[0], "Two major defects."))
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "done")
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('mode = "review"', 'mode = "audit"'))
+        p.spec()
+        story = p.root / ".sdlc/specs/E01-core/STORY-01-feature.md"
+        story.write_text(story.read_text().replace(
+            "epic: E01\n", "epic: E01\nsource_findings: [R0001-core/sentinel#F001]\n"))
+        out = p.sdlc("status")
+        self.assertIn("review finding R0002-docs/sentinel#F001 has no owner", out)
+        self.assertNotIn("R0001-core/sentinel#F001 has no owner", out)
+        self.assertNotIn("unknown finding", out)
 
 
 class Research(unittest.TestCase):

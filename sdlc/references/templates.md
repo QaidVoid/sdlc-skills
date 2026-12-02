@@ -466,8 +466,10 @@ hop. Commands are copied exactly from confirmed `toolsmith` findings.
 
 ## .sdlc/review/
 
-`sdlc review-report` writes the whole directory from a completed review
-round. The orchestrator writes only the Summary section of `INDEX.md`:
+`sdlc review-report` writes the whole directory from the final rounds of
+one or more completed review runs. With several runs, finding keys carry the
+run id, such as `R0002-identity/sentinel#F001`, and stories use those keys
+in `source_findings`. The orchestrator writes only the Summary section of `INDEX.md`:
 three to six sentences on the overall state, the riskiest areas, and what
 to fix first. Write no praise.
 
