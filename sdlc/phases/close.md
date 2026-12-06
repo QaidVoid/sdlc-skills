@@ -42,10 +42,10 @@ Skip this step when the epic status is already `closing`.
 ## 3. Act on the verdict
 
 - COMPLETE: run `$SDLC set <epic> status=done` and return to `sdlc`.
-- REWORK: do not edit code here. Write one fix task per open item group in
-  the epic, `test_first: true` for behavior defects, with the finding in its
-  goal. Record a `CHANGES/` record and return to `sdlc`. When those tasks
-  are committed, this phase runs again with a new close run.
+- REWORK: do not edit code here. Write one fix task per group of open items
+  in `<round>/OPEN.md`, `test_first: true` for behavior defects, with the
+  finding in its goal. Record a `CHANGES/` record and return to `sdlc`.
+  When those tasks are committed, this phase runs again with a new close run.
 - The third close run of an epic that still has open items, or
   NEEDS_USER: set the epic to `blocked`, add its `BLOCKED.md` entry, and
   return to `sdlc`.

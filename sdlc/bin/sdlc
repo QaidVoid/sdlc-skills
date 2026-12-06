@@ -2654,6 +2654,7 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
                     if rnd.research else []),
         "followups": [public(i) for i in followups] if not rnd.research else [],
         "refuted": sorted(k for k, i in items.items() if i["state"] == "refuted"),
+        "unverified": [public(i) for i in items.values() if i["state"] == "unverified"],
         "needs_arbiter": needs, "pending_arbiter": pending, "needs_user": needs_user,
         "blocked": blocked, "missing": missing, "invalid": invalid,
         "upheld": sorted(upheld), "dismissed": sorted(dismissed),
@@ -2661,27 +2662,26 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
     }
 
 
+def md_table(title: str, rows: list[dict], cols: list[str]) -> list[str]:
+    """Return a `##` section that holds the rows as a Markdown table, or nothing for no rows."""
+    if not rows:
+        return []
+    out = [f"## {title}", "", "| " + " | ".join(cols) + " |", "|" + " --- |" * len(cols)]
+    for row in rows:
+        cells = [", ".join(v) if isinstance(v := row.get(c, ""), list) else str(v) for c in cols]
+        cells = [c.replace("|", "\\|").replace("\n", " ") for c in cells]
+        out.append("| " + " | ".join(cells) + " |")
+    return out + [""]
+
+
 def render_reconciled(result: dict) -> str:
     out = ["", f"# {result['run']} round {result['round']}: {result['verdict']}", ""]
-
-    def table(title: str, rows: list[dict], cols: list[str]) -> None:
-        if not rows:
-            return
-        out.extend([f"## {title}", "", "| " + " | ".join(cols) + " |",
-                    "|" + " --- |" * len(cols)])
-        for row in rows:
-            cells = [", ".join(v) if isinstance(v := row.get(c, ""), list) else str(v)
-                     for c in cols]
-            cells = [c.replace("|", "\\|").replace("\n", " ") for c in cells]
-            out.append("| " + " | ".join(cells) + " |")
-        out.append("")
-
-    table("Open: must be fixed next round", result["open"],
-          ["key", "severity", "ref", "claim", "fix", "also"])
-    table("Results", result["results"], ["key", "severity", "state", "ref", "claim"])
-    table("Needs arbitration", result["pending_arbiter"], ["key", "reason"])
-    table("Needs the user", result["needs_user"] + result["blocked"], ["key", "reason"])
-    table("Follow-ups", result["followups"], ["key", "severity", "ref", "claim"])
+    out += md_table("Open: must be fixed next round", result["open"],
+                    ["key", "severity", "ref", "claim", "fix", "also"])
+    out += md_table("Results", result["results"], ["key", "severity", "state", "ref", "claim"])
+    out += md_table("Needs arbitration", result["pending_arbiter"], ["key", "reason"])
+    out += md_table("Needs the user", result["needs_user"] + result["blocked"], ["key", "reason"])
+    out += md_table("Follow-ups", result["followups"], ["key", "severity", "ref", "claim"])
     if result["missing"]:
         out.extend(["## Missing reports", ""] + [f"- {m}" for m in result["missing"]] + [""])
     for path, errs in result["invalid"].items():
@@ -2691,16 +2691,36 @@ def render_reconciled(result: dict) -> str:
     return "\n".join(out)
 
 
+def render_open(result: dict) -> str:
+    """Render OPEN.md: the verdict and every list a reader needs to finish the round."""
+    out = [f"# {result['run']} round-{result['round']:02d}", "", f"Verdict: {result['verdict']}", ""]
+    out += md_table("Open", result["open"], ["key", "severity", "ref", "claim", "fix"])
+    out += md_table("Needs arbitration", result["pending_arbiter"], ["key", "reason"])
+    asked = [f"- `{item['key']}`: {' '.join(str(item['reason']).split())}"
+             for item in result["needs_user"] + result["blocked"]]
+    invalid: list[str] = []
+    for path, errs in result["invalid"].items():
+        invalid += [f"- `{path}`", *(f"  - {' '.join(str(err).split())}" for err in errs)]
+    listed = {"Needs the user": asked, "Invalid": invalid,
+              "Missing": [f"- `{name}`" for name in result["missing"]]}
+    for title, items in listed.items():
+        if items:
+            out += [f"## {title}", "", *items, ""]
+    out += md_table("Unverified", result["unverified"], ["key", "severity", "ref", "claim"])
+    return "\n".join(out)
+
+
 def cmd_reconcile(args: argparse.Namespace) -> int:
-    """Validate every report in a round, compute the verdict, and write RECONCILED.md."""
+    """Validate every report in a round, compute the verdict, and write RECONCILED.md and OPEN.md."""
     root = find_root(args.root)
     round_dir = find_round_dir(Path(args.round))
     rnd = Round(root, round_dir)
     if rnd.baseline is None:
         raise Fail("the round has no snapshot yet")
     result = analyze(rnd)
-    data = {k: v for k, v in result.items() if k != "need_keys"}
+    data = {k: v for k, v in result.items() if k not in ("need_keys", "unverified")}
     write_frontmatter(round_dir / "RECONCILED.md", data, render_reconciled(result))
+    (round_dir / "OPEN.md").write_text(render_open(result), encoding="utf-8")
     if result["verdict"] not in ("RERUN", "ARBITRATE") and result["followups"]:
         log = root / STATE / "FOLLOWUPS.md"
         text = log.read_text(encoding="utf-8") if log.is_file() else "# Follow-ups\n"
@@ -2720,7 +2740,8 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
             print(f"  - {err}")
     if rnd.research and result["results"]:
         print(f"results: {len(result['results'])} findings")
-    print(f"written: {relpath(root, round_dir / 'RECONCILED.md')}")
+    print(f"written: {relpath(root, round_dir / 'RECONCILED.md')}\n"
+          f"written: {relpath(root, round_dir / 'OPEN.md')}")
     return 0
 
 
@@ -3050,12 +3071,11 @@ def earlier_file(rnd: Round, name: str) -> Path | None:
 
 
 def open_items(rnd: Round) -> Path | None:
-    """Return the previous round's open items: OPEN.md, or RECONCILED.md while only that exists."""
+    """Return the previous round's OPEN.md, the open items a rework round starts from."""
     if rnd.number < 2:
         return None
-    previous = rnd.run_dir / f"round-{rnd.number - 1:02d}"
-    return next((previous / name for name in ("OPEN.md", "RECONCILED.md")
-                 if (previous / name).is_file()), None)
+    previous = rnd.run_dir / f"round-{rnd.number - 1:02d}" / "OPEN.md"
+    return previous if previous.is_file() else None
 
 
 def task_story(root: Path, task: Path) -> Path | None:
@@ -4174,7 +4194,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("review-report", cmd_review_report,
             "render completed review or explore rounds into one report")
     p.add_argument("rounds", nargs="+", help="the final round of each run to include")
-    p = add("reconcile", cmd_reconcile, "compute a round's verdict and write RECONCILED.md")
+    p = add("reconcile", cmd_reconcile,
+            "compute a round's verdict and write RECONCILED.md and OPEN.md")
     p.add_argument("round")
     p = add("set", cmd_set, "set frontmatter keys in a task, epic, or draft")
     p.add_argument("file", help="file path, task id, or epic id")

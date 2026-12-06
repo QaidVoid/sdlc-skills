@@ -106,8 +106,8 @@ Rules the validator enforces:
 - `checks` lists receipt paths written by `sdlc run`. A CLEAN report cannot
   cite a failing receipt unless its key is advisory.
 - From round 2, a critic's `previous` must mark every finding of its role
-  that the last `RECONCILED.md` left open as `fixed` or `open`. An `open`
-  entry must appear again in `findings` with the same id.
+  in the previous round's `OPEN.md` as `fixed` or `open`. An `open` entry
+  must appear again in `findings` with the same id.
 
 ## Verifier
 
@@ -180,8 +180,8 @@ test_disputes:
   existing design, at most 80 words.
 - `limitations` lists every known limitation with the constraint that
   forces it. See the engineering standard in `gates.md`.
-- From round 2, `responses` answers every key in the last `RECONCILED.md`
-  open list. Action is `fixed` or `disputed`.
+- From round 2, `responses` answers every key in the previous round's
+  `OPEN.md`. Action is `fixed` or `disputed`.
 - `test_disputes` is the only way to challenge a frozen test. The arbiter
   rules on it.
 

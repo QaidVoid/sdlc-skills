@@ -2227,10 +2227,10 @@ class Packet(unittest.TestCase):
         p.sdlc("snapshot", str(rnd2))
         text = self.packet(rnd2, "correctness")
         self.assertIn("- round: 2\n", text)
-        self.assertIn(f"- `.sdlc/runs/{run}/round-01/RECONCILED.md`", self.read(text))
+        self.assertIn(f"- `.sdlc/runs/{run}/round-01/OPEN.md`", self.read(text))
+        self.assertNotIn("RECONCILED", self.read(text))
         self.assertNotIn("delta.patch", self.read(text))
         self.assertNotIn("RECONCILED", self.read(self.packet(rnd, "correctness")))
-        (rnd / "OPEN.md").write_text("# Open\n")
         (rnd2 / "delta.patch").write_text("")
         text = self.packet(rnd2, "correctness")
         self.assertIn(f"- `.sdlc/runs/{run}/round-01/OPEN.md`", self.read(text))
@@ -2238,6 +2238,8 @@ class Packet(unittest.TestCase):
         self.assertIn("- `delta.patch`\n", self.read(text))
         fixed = self.packet(rnd2, "builder")
         self.assertIn(f"- `.sdlc/runs/{run}/round-01/OPEN.md`\n", self.read(fixed))
+        (rnd / "OPEN.md").unlink()
+        self.assertNotIn("round-01/OPEN.md", self.read(self.packet(rnd2, "correctness")))
         self.assertIn("- `tests/feature.txt`", self.read(fixed))
         self.assertIn("- filter: `feature_x`", self.read(fixed))
         p.gate(rnd2)
@@ -2378,6 +2380,137 @@ class Handoff(unittest.TestCase):
         self.assertIn("--notes 1: replace the em dash with two sentences", out)
         self.assertIn("--notes 2 is empty", out)
         self.assertEqual(path.read_text(), before)
+
+
+class OpenItems(unittest.TestCase):
+    """Reconcile writes OPEN.md beside RECONCILED.md with what a round leaves open or broken."""
+
+    FINDING = {"id": "F001", "severity": "major", "claim": "index out of range",
+               "ref": "src/lib.py:6", "quote": "return items[len(items)]",
+               "impact": "always raises", "fix": "return 1"}
+    COVER = {"paths": ["."], "dimensions": ["edge cases"]}
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def snapped(self) -> Path:
+        """A buggy task round with its snapshot and every gate receipt."""
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        return rnd
+
+    def expected(self, rnd: Path, *sections: str) -> str:
+        run = rnd.parent.name
+        return "\n".join([f"# {run} {rnd.name}", "",
+                           f"Verdict: {sections[0]}", "", *sections[1:]])
+
+    def test_rework_lists_the_open_item_and_prints_the_file(self) -> None:
+        p = self.p
+        rnd = self.snapped()
+        minor = {"id": "F002", "severity": "minor", "claim": "short name", "ref": "src/lib.py:5",
+                 "quote": "def feature_x(items=(1,)):", "impact": "hard to read", "fix": "rename"}
+        p.report(rnd, "correctness", "critic", "FINDINGS", coverage=self.COVER,
+                 findings=[self.FINDING, minor])
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE", verdicts=[
+            {"id": "F001", "verdict": "CONFIRMED", "reason": "len is past the end"},
+            {"id": "F002", "verdict": "CONFIRMED", "reason": "seen"}])
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "REWORK")
+        self.assertEqual(out.splitlines()[-2:], [
+            f"written: .sdlc/runs/{rnd.parent.name}/round-01/RECONCILED.md",
+            f"written: .sdlc/runs/{rnd.parent.name}/round-01/OPEN.md"])
+        self.assertEqual((rnd / "OPEN.md").read_text(), self.expected(
+            rnd, "REWORK", "## Open", "",
+            "| key | severity | ref | claim | fix |", "| --- | --- | --- | --- | --- |",
+            "| correctness#F001 | major | src/lib.py:6 | index out of range | return 1 |", ""))
+
+    def test_complete_leaves_out_every_empty_section(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        for role in ("correctness", "tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        p.sdlc("reconcile", str(rnd))
+        self.assertEqual((rnd / "OPEN.md").read_text(), self.expected(rnd, "COMPLETE"))
+
+    def test_rerun_lists_the_invalid_and_the_missing_reports(self) -> None:
+        p = self.p
+        rnd = self.snapped()
+        bad = p.report(rnd, "correctness", "critic", "FINDINGS", coverage=self.COVER,
+                       findings=[dict(self.FINDING, ref="src/lib.py:2")])
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "RERUN")
+        self.assertEqual((rnd / "OPEN.md").read_text(), self.expected(
+            rnd, "RERUN", "## Invalid", "", f"- `{bad.relative_to(p.root).as_posix()}`",
+            "  - finding F001: quote does not match src/lib.py:2. The quote is at line 6", "",
+            "## Missing", "", "- `tests`", "- `standards`", "- `design`", ""))
+
+    def test_a_missing_verifier_leaves_the_finding_unverified(self) -> None:
+        p = self.p
+        rnd = self.snapped()
+        p.report(rnd, "correctness", "critic", "FINDINGS", coverage=self.COVER,
+                 findings=[self.FINDING])
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "RERUN")
+        self.assertEqual((rnd / "OPEN.md").read_text(), self.expected(
+            rnd, "RERUN", "## Open", "",
+            "| key | severity | ref | claim | fix |", "| --- | --- | --- | --- | --- |",
+            "| correctness#F001 | major | src/lib.py:6 | index out of range | return 1 |", "",
+            "## Missing", "", "- `v-correctness`", "",
+            "## Unverified", "", "| key | severity | ref | claim |", "| --- | --- | --- | --- |",
+            "| correctness#F001 | major | src/lib.py:6 | index out of range |", ""))
+
+    def test_arbitration_and_questions_for_the_user(self) -> None:
+        p = self.p
+        rnd = self.snapped()
+        p.report(rnd, "correctness", "critic", "FINDINGS", coverage=self.COVER,
+                 findings=[self.FINDING])
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "UNSURE", "reason": "depends on callers"}])
+        p.sdlc("reconcile", str(rnd))
+        self.assertEqual((rnd / "OPEN.md").read_text(), self.expected(
+            rnd, "ARBITRATE", "## Needs arbitration", "", "| key | reason |", "| --- | --- |",
+            "| correctness#F001 | verifier is unsure |", ""))
+        p.report(rnd, "arbiter", "arbiter", "COMPLETE",
+                 rulings=[{"key": "correctness#F001", "ruling": "NEEDS_USER",
+                           "reason": "Is the empty list valid input?"}])
+        p.sdlc("reconcile", str(rnd))
+        self.assertEqual((rnd / "OPEN.md").read_text(), self.expected(
+            rnd, "NEEDS_USER", "## Needs the user", "",
+            "- `correctness#F001`: Is the empty list valid input?", ""))
+        p.report(rnd, "v-correctness", "verifier", "BLOCKED", notes="Needs the spec.")
+        p.sdlc("reconcile", str(rnd))
+        text = (rnd / "OPEN.md").read_text()
+        self.assertEqual(p.field(text, "Verdict"), "NEEDS_USER")
+        self.assertIn("## Needs the user\n\n- `v-correctness`: Needs the spec.\n", text)
+
+    def test_a_research_round_lists_unverified_findings_and_no_open_items(self) -> None:
+        p = self.p
+        rnd = p.root / p.field(p.sdlc("new-run", "O"), "round")
+        p.sdlc("snapshot", str(rnd))
+        claim = {"id": "F001", "severity": "info", "claim": "entry point",
+                 "ref": "src/lib.py:1", "quote": "def base():"}
+        p.report(rnd, "cartographer", "scout", "COMPLETE", findings=[claim],
+                 coverage={"paths": ["src/"], "dimensions": ["layout"]})
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "RERUN")
+        self.assertEqual((rnd / "OPEN.md").read_text(), self.expected(
+            rnd, "RERUN", "## Missing", "", "- `pipewright`", "- `toolsmith`", "- `warden`",
+            "- `v-cartographer`", "",
+            "## Unverified", "", "| key | severity | ref | claim |", "| --- | --- | --- | --- |",
+            "| cartographer#F001 | info | src/lib.py:1 | entry point |", ""))
 
 
 class Install(unittest.TestCase):

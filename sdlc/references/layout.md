@@ -48,6 +48,7 @@ snapshot never sees the rest.
           verify/correctness@model-a.check.md
           arbiter.md
           RECONCILED.md
+          OPEN.md           what reconcile left open, invalid, or missing
           usage.json        one entry per child spawn, appended by sdlc usage
         round-02/
     specs/
@@ -85,7 +86,7 @@ Slugs are lowercase words joined by hyphens, at most five words.
 | `runs/*/round-*/<instance>.md` | that role instance |
 | `runs/*/round-*/verify/<instance>.check.md` | that instance's verifier |
 | `runs/*/round-*/arbiter.md` | the arbiter |
-| `run.json`, `snapshot.json`, `subject.txt`, `roles.txt`, `assign.json`, `diff.patch`, `<instance>.packet.md`, receipts, `RECONCILED.md`, `usage.json`, `HANDOFF.md`, `VERIFY.md`, `*.VERIFICATION.md` | `sdlc` only |
+| `run.json`, `snapshot.json`, `subject.txt`, `roles.txt`, `assign.json`, `diff.patch`, `<instance>.packet.md`, receipts, `RECONCILED.md`, `OPEN.md`, `usage.json`, `HANDOFF.md`, `VERIFY.md`, `*.VERIFICATION.md` | `sdlc` only |
 | `FOLLOWUPS.md` | `sdlc reconcile` appends, the orchestrator marks triage, and `sdlc new-cycle` moves closed items to the archive |
 | spec files during drafting | the drafting agent that owns that file |
 | spec files after drafting | the orchestrator |

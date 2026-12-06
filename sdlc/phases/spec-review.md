@@ -46,8 +46,8 @@ Spawn a verifier for each instance on its assigned verifier model, with
 `$SDLC reconcile <round>`, and follow `loop.md`.
 
 On REWORK, run `$SDLC new-round <run>`, edit the spec files yourself to
-resolve every open item, record the change in a `CHANGES/` record, then
-snapshot and critique again.
+resolve every open item in the previous round's `OPEN.md`, record the change
+in a `CHANGES/` record, then snapshot and critique again.
 
 On NEEDS_USER, the question is about intent. Set the epic to `blocked`, add
 its `BLOCKED.md` entry with the exact question, and return to `sdlc` so

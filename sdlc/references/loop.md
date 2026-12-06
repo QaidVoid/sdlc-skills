@@ -48,13 +48,17 @@ A fix loop changes the subject until no confirmed finding with a severity in
    finding or claims a previous finding fixed. Spawn one verifier per report
    on the verifier model assigned to that instance, with the same one-line
    prompt. Each writes `<round>/verify/<instance>.check.md`.
-7. Run `$SDLC reconcile <round>` and act on the verdict.
+7. Run `$SDLC reconcile <round>` and act on the verdict. It writes
+   `<round>/RECONCILED.md`, which the script reads, and `<round>/OPEN.md`,
+   a short list of the open items, what needs arbitration or the user, the
+   invalid or missing reports, and the unverified findings. Read `OPEN.md`
+   to know what to do next.
 
 | Verdict | Action |
 | --- | --- |
 | `RERUN` | Respawn each listed missing or invalid role with the validator errors. Same round, same path. After two failed respawns of one role, treat the round as NEEDS_USER. |
 | `ARBITRATE` | Run `$SDLC packet <round> arbiter` and spawn one arbiter with the same one-line prompt. It reads `RECONCILED.md`, the reports it names, and the builder's report, and writes `<round>/arbiter.md`. Reconcile again. |
-| `REWORK` | Open the next round and change the subject to resolve every item in the `Open` table. |
+| `REWORK` | Open the next round and change the subject to resolve every item in the `Open` section of `OPEN.md`. |
 | `NEEDS_USER` | Park the subject: `$SDLC park <task>` for a task, `$SDLC set <epic> status=blocked` for an epic. Record what is needed in `.sdlc/BLOCKED.md` and move on to other work. |
 | `BLOCKED` | `rounds_max` was reached with open items. Park the subject as for NEEDS_USER. |
 | `COMPLETE` | Write the phase output. |
@@ -94,7 +98,7 @@ Reconcile is the only judge of a round. Do not override its verdict. When
 you believe a finding is wrong, the remedy is the arbiter.
 
 When several instances report the same defect, each keeps its own key. The
-`also` column of the Open table lists the other keys that cite the same
-line. The builder fixes it once, and every critic marks its own key fixed in
-the next round. A defect that several models found independently deserves
-extra care.
+`also` column of the Open table in `RECONCILED.md` lists the other keys that
+cite the same line. The builder fixes it once, and every critic marks its
+own key fixed in the next round. A defect that several models found
+independently deserves extra care.
