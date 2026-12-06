@@ -35,9 +35,10 @@ Skip this step when the epic status is already `closing`.
    other epic remains open, also name the global acceptance criteria in
    `INDEX.md` in each prompt. `integration` must find evidence for every
    criterion. `adversary` hunts for cross-task breakage.
-4. Spawn a verifier for each instance on its assigned verifier model, with
-   `$SDLC packet <round> v-<instance>` and the same one-line prompt. Run
-   `$SDLC reconcile <round>`, and follow `loop.md`.
+4. Spawn a verifier only for each report that needs one, on its assigned
+   verifier model, with `$SDLC packet <round> v-<instance>` and the same
+   one-line prompt. Run `$SDLC reconcile <round>`, and follow `loop.md`,
+   which says which reports need a verifier.
 
 ## 3. Act on the verdict
 

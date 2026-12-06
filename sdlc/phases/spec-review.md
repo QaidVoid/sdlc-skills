@@ -41,9 +41,10 @@ in `fix` is not a finding.
 
 ## 3. Verify, reconcile, refine
 
-Spawn a verifier for each instance on its assigned verifier model, with
-`$SDLC packet <round> v-<instance>` and the same one-line prompt. Run
-`$SDLC reconcile <round>`, and follow `loop.md`.
+Spawn a verifier only for each report that needs one, on its assigned
+verifier model, with `$SDLC packet <round> v-<instance>` and the same
+one-line prompt. Run `$SDLC reconcile <round>`, and follow `loop.md`, which
+says which reports need a verifier.
 
 On REWORK, run `$SDLC new-round <run>`, edit the spec files yourself to
 resolve every open item in the previous round's `OPEN.md`, record the change

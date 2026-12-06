@@ -2091,6 +2091,12 @@ class Round:
             return self.assign.get(name)
         return {"role": name, "model": "", "verifier": ""} if name in known_roles() else None
 
+    def needs_verdict(self, severity: str) -> bool:
+        """Say whether a finding of this severity needs a verifier's verdict in this run kind."""
+        if severity == "nit":
+            return False
+        return self.kind not in ("T", "X", "S") or severity in self.settings["block_on"]
+
     def prev_open(self, role: str | None = None) -> list[dict]:
         items = [i for i in self.previous.get("open") or []
                  if isinstance(i, dict) and isinstance(i.get("key"), str)]
@@ -2300,7 +2306,7 @@ def check_verifier(errs: list[str], rnd: Round, data: dict, name: str) -> None:
         errs.append(str(exc))
         return
     need = {str(f.get("id")) for f in checked.get("findings") or []
-            if isinstance(f, dict) and f.get("severity") != "nit"}
+            if isinstance(f, dict) and rnd.needs_verdict(str(f.get("severity")))}
     got: set[str] = set()
     for verdict in entries(errs, data, "verdicts"):
         vid = str(verdict.get("id"))
@@ -2317,7 +2323,8 @@ def check_verifier(errs: list[str], rnd: Round, data: dict, name: str) -> None:
     if need - got:
         errs.append(f"verdicts missing for: {', '.join(sorted(map(str, need - got)))}")
     if got - need:
-        errs.append(f"verdicts for unknown or nit findings: {', '.join(sorted(map(str, got - need)))}")
+        extra = ", ".join(sorted(map(str, got - need)))
+        errs.append(f"verdicts for findings that need no verdict: {extra}")
     fixed = {str(e.get("id")) for e in checked.get("previous") or []
              if isinstance(e, dict) and e.get("status") == "fixed"}
     seen: set[str] = set()
@@ -2583,7 +2590,7 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
         findings = data.get("findings") or []
         claimed_fixed = [e for e in data.get("previous") or [] if e.get("status") == "fixed"]
         verifier = None
-        if any(f["severity"] != "nit" for f in findings) or claimed_fixed:
+        if claimed_fixed or any(rnd.needs_verdict(f["severity"]) for f in findings):
             vpath = rnd.dir / "verify" / f"{role}.check.md"
             if not vpath.is_file():
                 missing.append(f"v-{role}")
@@ -2780,10 +2787,13 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
     if result["verdict"] not in ("RERUN", "ARBITRATE") and result["followups"]:
         log = root / STATE / "FOLLOWUPS.md"
         text = log.read_text(encoding="utf-8") if log.is_file() else "# Follow-ups\n"
+        unverified = {item["key"] for item in result["unverified"]}
         for item in result["followups"]:
             tag = f"{rnd.run['id']}/{item['key']}"
             if tag not in text:
-                text += f"- [ ] {tag} ({item['severity']}) {item['claim']} at {item['ref']}\n"
+                state = ", unverified" if item["key"] in unverified else ""
+                line = f"- [ ] {tag} ({item['severity']}{state}) {item['claim']} at {item['ref']}"
+                text += line + "\n"
         log.write_text(text, encoding="utf-8")
     print(f"verdict: {result['verdict']}")
     for name in ("open", "pending_arbiter", "needs_user", "blocked", "missing"):

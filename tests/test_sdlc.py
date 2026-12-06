@@ -569,7 +569,8 @@ class Regressions(unittest.TestCase):
         p.clean_critic(rnd, "standards")
         p.clean_critic(rnd, "design")
         verdicts = [{"id": "F001", "verdict": verdict, "reason": "r"}]
-        verdicts += [{"id": f["id"], "verdict": "CONFIRMED", "reason": "r"} for f in extra or []]
+        verdicts += [{"id": f["id"], "verdict": "CONFIRMED", "reason": "r"} for f in extra or []
+                     if f["severity"] in ("critical", "major")]
         p.report(rnd, "v-correctness", "verifier", "COMPLETE", verdicts=verdicts)
 
     def test_gate_failure_carries_open_findings_and_followups_survive(self) -> None:
@@ -2419,8 +2420,7 @@ class OpenItems(unittest.TestCase):
         for role in ("tests", "standards", "design"):
             p.clean_critic(rnd, role)
         p.report(rnd, "v-correctness", "verifier", "COMPLETE", verdicts=[
-            {"id": "F001", "verdict": "CONFIRMED", "reason": "len is past the end"},
-            {"id": "F002", "verdict": "CONFIRMED", "reason": "seen"}])
+            {"id": "F001", "verdict": "CONFIRMED", "reason": "len is past the end"}])
         out = p.sdlc("reconcile", str(rnd))
         self.assertEqual(p.field(out, "verdict"), "REWORK")
         self.assertEqual(out.splitlines()[-2:], [
@@ -2429,7 +2429,9 @@ class OpenItems(unittest.TestCase):
         self.assertEqual((rnd / "OPEN.md").read_text(), self.expected(
             rnd, "REWORK", "## Open", "",
             "| key | severity | ref | claim | fix |", "| --- | --- | --- | --- | --- |",
-            "| correctness#F001 | major | src/lib.py:6 | index out of range | return 1 |", ""))
+            "| correctness#F001 | major | src/lib.py:6 | index out of range | return 1 |", "",
+            "## Unverified", "", "| key | severity | ref | claim |", "| --- | --- | --- | --- |",
+            "| correctness#F002 | minor | src/lib.py:5 | short name |", ""))
 
     def test_complete_leaves_out_every_empty_section(self) -> None:
         p = self.p
@@ -2715,6 +2717,146 @@ class DeltaPatch(unittest.TestCase):
         self.assertIn("- src/NOTES.md\n", files)
         self.assertIn("round-01/correctness.md", reports)
         self.assertNotIn("/files/", reports)
+
+
+class MinorFindings(unittest.TestCase):
+    """A fix loop verifies only a blocking finding or a claimed fix. A minor finding goes straight
+    to follow-ups."""
+
+    MAJOR = OpenItems.FINDING
+    MINOR = {"id": "F001", "severity": "minor", "claim": "short name", "ref": "src/lib.py:5",
+             "quote": "def feature_x(items=(1,)):", "impact": "hard to read", "fix": "rename"}
+    COVER = OpenItems.COVER
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def clean_others(self, rnd: Path) -> None:
+        """Leave the three critics other than `correctness` CLEAN."""
+        for role in ("tests", "standards", "design"):
+            self.p.clean_critic(rnd, role)
+
+    def followups(self) -> str:
+        return (self.p.root / ".sdlc/FOLLOWUPS.md").read_text()
+
+    def test_a_minor_only_report_needs_no_verifier_and_becomes_an_unverified_followup(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS", findings=[self.MINOR],
+                 coverage=self.COVER)
+        self.clean_others(rnd)
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "COMPLETE")
+        self.assertFalse((rnd / "verify").exists())
+        self.assertEqual(self.followups(), "\n".join([
+            "# Follow-ups",
+            f"- [ ] {rnd.parent.name}/correctness#F001 (minor, unverified) short name at "
+            "src/lib.py:5",
+        ]) + "\n")
+        self.assertEqual((rnd / "OPEN.md").read_text(), "\n".join([
+            f"# {rnd.parent.name} round-01", "", "Verdict: COMPLETE", "", "## Unverified", "",
+            "| key | severity | ref | claim |", "| --- | --- | --- | --- |",
+            "| correctness#F001 | minor | src/lib.py:5 | short name |", ""]))
+
+    def test_a_verifier_rules_on_the_blocking_findings_and_a_major_one_still_needs_it(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS",
+                 findings=[self.MAJOR, dict(self.MINOR, id="F002")], coverage=self.COVER)
+        self.clean_others(rnd)
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "RERUN")
+        self.assertEqual(p.field(out, "missing"), "v-correctness")
+        self.assertEqual(self.followups(), "# Follow-ups\n")
+        stray = p.report(rnd, "v-correctness", "verifier", "COMPLETE", verdicts=[
+            {"id": "F001", "verdict": "CONFIRMED", "reason": "len is past the end"},
+            {"id": "F002", "verdict": "CONFIRMED", "reason": "seen"}])
+        self.assertIn("verdicts for findings that need no verdict: F002",
+                      p.sdlc("check-report", str(stray), code=1))
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "len is past the end"}])
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "REWORK")
+        data = yaml.safe_load((rnd / "RECONCILED.md").read_text().split("---\n")[1])
+        self.assertEqual([i["key"] for i in data["followups"]], ["correctness#F002"])
+        self.assertIn("\n".join([
+            "## Unverified", "", "| key | severity | ref | claim |", "| --- | --- | --- | --- |",
+            "| correctness#F002 | minor | src/lib.py:5 | short name |", ""]),
+                      (rnd / "OPEN.md").read_text())
+        self.assertIn(f"- [ ] {rnd.parent.name}/correctness#F002 (minor, unverified) short name at "
+                      "src/lib.py:5\n", self.followups())
+
+    def test_a_claimed_fix_still_needs_its_verifier(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS", findings=[self.MAJOR],
+                 coverage=self.COVER)
+        self.clean_others(rnd)
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "len is past the end"}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "REWORK")
+        rnd2 = p.root / p.field(p.sdlc("new-round", str(rnd.parent)), "round")
+        p.write("src/lib.py", DeltaPatch.FIXED)
+        p.report(rnd2, "builder", "builder", "COMPLETE", changed=["src/lib.py"],
+                 responses=[{"key": "correctness#F001", "action": "fixed", "note": "returns 1"}])
+        p.sdlc("snapshot", str(rnd2))
+        p.gate(rnd2)
+        p.clean_critic(rnd2, "correctness", previous=[{"id": "F001", "status": "fixed"}])
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd2, role)
+        out = p.sdlc("reconcile", str(rnd2))
+        self.assertEqual(p.field(out, "verdict"), "RERUN")
+        self.assertEqual(p.field(out, "missing"), "v-correctness")
+        p.report(rnd2, "v-correctness", "verifier", "COMPLETE", verdicts=[],
+                 fixes=[{"id": "F001", "verdict": "FIXED", "reason": "returns 1"}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd2)), "verdict"), "COMPLETE")
+
+    def test_a_spec_review_also_skips_the_verifier_for_a_minor_finding(self) -> None:
+        p = self.p
+        p.spec()
+        rnd = p.root / p.field(p.sdlc("new-run", "S", "--epic", "E01"), "round")
+        p.sdlc("snapshot", str(rnd))
+        story = ".sdlc/specs/E01-core/STORY-01-feature.md"
+        critics = (rnd / "roles.txt").read_text().split()
+        p.report(rnd, critics[0], "critic", "FINDINGS", coverage=self.COVER,
+                 findings=[dict(self.MINOR, claim="story lacks an owner", ref=f"{story}:6",
+                                quote="# Story", impact="unclear who owns it")])
+        for role in critics[1:]:
+            p.clean_critic(rnd, role)
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "COMPLETE")
+        self.assertIn(f"- [ ] {rnd.parent.name}/{critics[0]}#F001 (minor, unverified) story lacks "
+                      f"an owner at {story}:6\n", self.followups())
+
+    def test_a_research_loop_still_needs_the_verifier_for_a_minor_finding(self) -> None:
+        p = self.p
+        rnd = p.root / p.field(p.sdlc("new-run", "E"), "round")
+        p.sdlc("snapshot", str(rnd))
+        cover = {"paths": ["."], "dimensions": ["d"]}
+        finding = dict(self.MINOR, claim="base returns 0", ref="src/lib.py:2", quote="return 0")
+        p.report(rnd, "prior-art", "researcher", "COMPLETE", coverage=cover, findings=[finding])
+        for role in ("surveyor", "demand", "valuer", "skeptic"):
+            p.report(rnd, role, "researcher", "COMPLETE", coverage=cover, findings=[])
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "RERUN")
+        self.assertEqual(p.field(out, "missing"), "v-prior-art")
+        stray = p.report(rnd, "v-prior-art", "verifier", "COMPLETE", verdicts=[])
+        self.assertIn("verdicts missing for: F001", p.sdlc("check-report", str(stray), code=1))
+        p.report(rnd, "v-prior-art", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "line 2 returns 0"}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+        data = yaml.safe_load((rnd / "RECONCILED.md").read_text().split("---\n")[1])
+        self.assertEqual([(i["key"], i["state"]) for i in data["results"]],
+                         [("prior-art#F001", "confirmed")])
 
 
 class Install(unittest.TestCase):

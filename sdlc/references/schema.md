@@ -127,14 +127,15 @@ fixes:
   - {id: F003, verdict: FIXED, reason: <what changed>}
 ```
 
-- One verdict per finding in the checked report, except nits. Verdict is
-  `CONFIRMED`, `REFUTED`, or `UNSURE`.
+- One verdict per finding in the checked report that needs one, and none for
+  the others. Verdict is `CONFIRMED`, `REFUTED`, or `UNSURE`.
 - `REFUTED` needs `ref` and `quote` that contradict the claim. Any `ref` is
   citation-checked.
 - One `fixes` entry per `previous` item the critic marked `fixed`. Verdict is
   `FIXED` or `NOT_FIXED`.
-- A verifier is spawned only for reports with a non-nit finding or a
-  claimed fix.
+- In a task, close, or spec review run, only a finding at a severity in
+  `[review] block_on` or a claimed fix needs a verifier, and other run kinds
+  verify every non-nit finding.
 
 ## Arbiter
 

@@ -50,10 +50,10 @@ A fix loop changes the subject until no confirmed finding with a severity in
    and `delta.patch`. It re-checks each open item of its role and reviews the
    delta for new problems. The `adversary` critic still reads the whole
    `diff.patch`.
-6. Run `$SDLC packet <round> v-<instance>` for each report that has a non-nit
-   finding or claims a previous finding fixed. Spawn one verifier per report
-   on the verifier model assigned to that instance, with the same one-line
-   prompt. Each writes `<round>/verify/<instance>.check.md`.
+6. Run `$SDLC packet <round> v-<instance>` for each report that needs a
+   verifier. Spawn one verifier per report on the verifier model assigned to
+   that instance, with the same one-line prompt. Each writes
+   `<round>/verify/<instance>.check.md`.
 7. Run `$SDLC reconcile <round>` and act on the verdict. It writes
    `<round>/RECONCILED.md`, which the script reads, and `<round>/OPEN.md`,
    a short list of the open items, what needs arbitration or the user, the
@@ -72,7 +72,11 @@ A fix loop changes the subject until no confirmed finding with a severity in
 ## How reconcile decides
 
 - A nit goes to follow-ups without verification.
-- Each other finding takes its verifier's verdict. An arbiter ruling
+- In a task, close, or spec review run, a report needs a verifier only for a
+  finding at a severity in `block_on` or for a fix it claims. Its other
+  findings stay `unverified` and go to follow-ups. Every other run kind
+  verifies every non-nit finding.
+- Each verified finding takes its verifier's verdict. An arbiter ruling
   overrides it.
 - The arbiter is needed for every UNSURE verdict. In fix loops it is also
   needed for a blocking finding still open after a rework round, a finding
@@ -97,8 +101,9 @@ A fix loop changes the subject until no confirmed finding with a severity in
 - Task and close rounds need a valid receipt in `<round>/checks` for every
   gate key, for `test_focused` when the task has tests, and for `e2e` in
   close runs. A missing receipt makes the round RERUN.
-- Confirmed non-blocking findings and nits are appended to
-  `.sdlc/FOLLOWUPS.md` on every verdict except RERUN and ARBITRATE.
+- Confirmed or unverified non-blocking findings and nits are appended to
+  `.sdlc/FOLLOWUPS.md` on every verdict except RERUN and ARBITRATE. The line
+  of an unverified finding says `unverified` after its severity.
 
 Reconcile is the only judge of a round. Do not override its verdict. When
 you believe a finding is wrong, the remedy is the arbiter.

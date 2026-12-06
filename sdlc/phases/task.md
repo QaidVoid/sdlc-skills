@@ -94,9 +94,10 @@ Skip this step when `test_first` is false.
    From round 2, each critic gets the open items and `delta.patch`. It
    re-checks each open item of its role and reviews the delta for new
    problems. The `adversary` critic still reads the whole `diff.patch`.
-2. Spawn a verifier for each instance on its assigned verifier model, with
-   `$SDLC packet <round> v-<instance>` and the same one-line prompt. Then run
-   `$SDLC reconcile <round>` and follow `loop.md`.
+2. Spawn a verifier only for each report that needs one, on its assigned
+   verifier model, with `$SDLC packet <round> v-<instance>` and the same
+   one-line prompt. Then run `$SDLC reconcile <round>` and follow `loop.md`,
+   which also says which reports need a verifier.
 3. On ARBITRATE, spawn the `arbiter` on the model `snapshot` printed, with
    `$SDLC packet <round> arbiter` and the same prompt.
 4. On REWORK, run `$SDLC new-round <run>`. If an UPHELD ruling says a frozen
