@@ -546,3 +546,28 @@ url: ""
 ## Test plan
 ## Remaining risk
 ```
+
+## .sdlc/retro/RETRO.md
+
+The retro author writes this file from `.sdlc/retro/DATA.md`,
+`.sdlc/FOLLOWUPS.md`, `.sdlc/DECISIONS.md`, and `.sdlc/BLOCKED.md`.
+
+```markdown
+# Cycle <NNN> retro
+
+## Summary
+
+<What the cycle set out to do and what it delivered.>
+
+## What worked
+
+<Practices to keep, with the numbers that show it.>
+
+## What cost the most
+
+<Rework, refuted findings, reruns, and the follow-ups that piled up.>
+
+## Changes for the next cycle
+
+<Few, concrete, and checkable.>
+```

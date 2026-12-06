@@ -1790,6 +1790,7 @@ class DroppedTasks(unittest.TestCase):
         p.sdlc("set", "E01-T01", "status=dropped")
         second.write_text(second.read_text().replace("status: queued", "status: committed"))
         p.sdlc("set", "E01", "status=done")
+        p.write(".sdlc/retro/RETRO.md", "# Retro\n")
         out = p.sdlc("status")
         self.assertEqual(p.field(out, "phase"), "done")
         self.assertNotIn("problem:", out)
@@ -1920,6 +1921,7 @@ class QuickMode(unittest.TestCase):
         p.sh("sh", "-c", p.field(out, "commit"))
         out = p.sdlc("record-commit", "E01-T01")
         self.assertTrue(p.field(out, "committed"))
+        p.write(".sdlc/retro/RETRO.md", "# Retro\n")
         out = p.sdlc("status")
         self.assertEqual(p.field(out, "phase"), "done")
 
@@ -3294,6 +3296,61 @@ class PrStatus(unittest.TestCase):
         draft.write_text(text.replace("status: open", "status: draft"))
         self.assertIn("status must be open", p.sdlc("pr-status", "PR-E01-T01", code=2))
         self.assertIn("is not a PR draft", p.sdlc("pr-status", "PR-E99", code=2))
+
+
+class Retro(unittest.TestCase):
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_retro_writes_the_counts_and_drives_the_phase(self) -> None:
+        p = self.p
+        empty = Project("jj")
+        self.addCleanup(empty.close)
+        self.assertIn("the cycle has no run", empty.sdlc("retro", code=2))
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS",
+                 findings=[{"id": "F001", "severity": "major", "claim": "index out of range",
+                            "ref": "src/lib.py:6", "quote": "return items[len(items)]",
+                            "impact": "always raises", "fix": "return 1"}],
+                 coverage={"paths": ["src/", "tests/"], "dimensions": ["edge cases"]})
+        p.report(rnd, "tests", "critic", "FINDINGS",
+                 findings=[{"id": "F002", "severity": "major", "claim": "no test pins the empty list",
+                            "ref": "tests/feature.txt:1", "quote": "feature_x returns 1",
+                            "impact": "a regression would slip through", "fix": "cover it"}],
+                 coverage={"paths": ["src/", "tests/"], "dimensions": ["coverage"]})
+        p.clean_critic(rnd, "standards")
+        p.clean_critic(rnd, "design")
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "len is past the end"}])
+        p.report(rnd, "v-tests", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F002", "verdict": "REFUTED", "reason": "Not a defect.",
+                            "ref": "src/lib.py:1", "quote": "def base():"}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "REWORK")
+        p.sdlc("usage", str(rnd), "correctness", "--in", "10", "--out", "5", "--cache-read", "3")
+        run_id = rnd.parent.name
+        out = p.sdlc("retro")
+        self.assertIn("written: .sdlc/retro/DATA.md", out)
+        data = (p.root / ".sdlc/retro/DATA.md").read_text()
+        self.assertIn("| T | 1 | 1 |", data)
+        self.assertIn("| correctness | 1 | 10 | 5 | 3 |", data)
+        self.assertIn(f"| {run_id} | round-01 | REWORK | 0 | 1 | 0 | 1 |", data)
+        self.assertIn(f"- `tests#F002` ({run_id} round-01): Not a defect.", data)
+        p.sdlc("set", "E01-T01", "status=dropped")
+        p.sdlc("set", "E01", "status=done")
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "retro")
+        self.assertNotIn("doc:", out)
+        p.write(".sdlc/retro/RETRO.md", "# Retro\n")
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "done")
+        p.sdlc("new-cycle", "--mode", "build")
+        archived = p.root / ".sdlc/archive/001/retro"
+        self.assertTrue((archived / "DATA.md").is_file())
+        self.assertTrue((archived / "RETRO.md").is_file())
 
 
 class Install(unittest.TestCase):

@@ -42,7 +42,7 @@ and the validator checks it.
 | adversary | adversary |
 | verifier | every `v-<role>` |
 | arbiter | arbiter |
-| author | spec authors, `perf-architect`, `migration-architect`, `docs-architect`, `decision-architect` |
+| author | spec authors, `perf-architect`, `migration-architect`, `docs-architect`, `decision-architect`, `retro-author` |
 | prototyper | prototyper |
 | orchestrator | the repository orchestrators a workspace spawns |
 
@@ -145,6 +145,7 @@ when the change touches a path in `[review] manifest_globs`.
 | Role | Dimensions |
 | --- | --- |
 | `arbiter` | Final rulings on uncertain, repeated, and disputed findings. |
+| `retro-author` | `retro/RETRO.md` from `retro/DATA.md`, `FOLLOWUPS.md`, `DECISIONS.md`, and `BLOCKED.md`: what worked, what cost the most, and what changes next cycle. |
 
 ## Packet
 

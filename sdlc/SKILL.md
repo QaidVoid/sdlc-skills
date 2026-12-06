@@ -53,9 +53,10 @@ judgment calls it cannot.
 | `close` | Invoke `sdlc-close` for the target epic. |
 | `pr` | Invoke `sdlc-pr` for the target. |
 | `babysit` | Invoke `sdlc-babysit` for the target draft. |
+| `retro` | Run `$SDLC retro`, then spawn one `retro-author` that writes `.sdlc/retro/RETRO.md` from `retro/DATA.md`, `FOLLOWUPS.md`, `DECISIONS.md`, and `BLOCKED.md`. |
 | `repos` | A workspace: run its repositories. See section 3. |
 | `blocked` | Report `.sdlc/BLOCKED.md` to the user and stop. |
-| `done` | Run `$SDLC tmp --clean` and `$SDLC usage`, and report the usage totals. Summarize the commits, open follow-ups, and decisions for the user. In review mode, summarize `.sdlc/review/INDEX.md` and change nothing. |
+| `done` | Run `$SDLC tmp --clean` and `$SDLC usage`, and report the usage totals. Summarize the commits, open follow-ups, decisions, and the retro in `.sdlc/retro/RETRO.md` for the user. In review mode, summarize `.sdlc/review/INDEX.md` and change nothing. |
 
 ## 2. Continue after a phase ends
 

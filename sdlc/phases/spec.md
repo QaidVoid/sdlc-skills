@@ -12,7 +12,8 @@ commit messages. Write the underlying fact instead.
 ## 1. Establish the source
 
 1. Read `.sdlc/config.toml`, `.sdlc/BRIEF.md`, `.sdlc/orientation/`, and in
-   audit mode `.sdlc/review/INDEX.md` and its area files. Read each of
+   audit mode `.sdlc/review/INDEX.md` and its area files. Read the latest
+   `retro/RETRO.md` under `.sdlc/archive/` when one exists. Read each of
    `$KIT/references/{layout,templates,gates}.md` only if this session has not
    read it yet.
 2. In build mode, every acceptance item in the brief needs an owner. In
