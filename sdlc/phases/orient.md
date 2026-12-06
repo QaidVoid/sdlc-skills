@@ -23,6 +23,14 @@ At a workspace root, the repositories are already mapped. The scouts read
 each repository's `.sdlc/orientation/` and map how the repositories fit
 together, citing those maps and the code.
 
+When status names a revision, the run is incremental. A cycle committed
+code and left `orientation/stale.json`, which `$SDLC new-run O` reads, and
+the snapshot holds the files changed since that revision. The scouts read
+the existing map and the changed files and report what the changes made
+wrong or missing. Replace the module files that changed, patch `INDEX.md`
+and `journeys.md` from the confirmed claims, and keep every other file as
+it is.
+
 ## 2. Scout in parallel
 
 For each instance in `roles.txt`, run `$SDLC packet <round> <instance>`, then
@@ -63,6 +71,7 @@ on the `author` model, each with the confirmed claims for its paths.
 Run `$SDLC lint-prose` on every file you wrote and fix every problem.
 
 Refresh the map when the user asks or when a later phase finds it wrong.
-Start a new `O` run and replace the directory.
+Start a new `O` run and replace the directory. Run `$SDLC new-run O --since
+<rev>` to limit a refresh to the changes since a revision.
 
 Return to the skill that invoked this one, or to `sdlc`.

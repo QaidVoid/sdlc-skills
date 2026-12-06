@@ -197,6 +197,21 @@ class Project:
         self.sdlc("run", str(rnd / "checks"), "test_focused", "--filter", "feature_x",
                   "--repeat", "2")
 
+    def orient(self, *args: str) -> Path:
+        """Run one orientation round to COMPLETE, with one confirmed claim per scout."""
+        rnd = self.root / self.field(self.sdlc("new-run", "O", *args), "round")
+        self.sdlc("snapshot", str(rnd))
+        claim = {"id": "F001", "severity": "info", "claim": "entry point",
+                 "ref": "src/lib.py:1", "quote": "def base():"}
+        for role in (rnd / "roles.txt").read_text().split():
+            self.report(rnd, role, "scout", "COMPLETE", findings=[claim],
+                        coverage={"paths": ["."], "dimensions": ["layout"]})
+            self.report(rnd, f"v-{role}", "verifier", "COMPLETE",
+                        verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "seen"}])
+        if self.field(self.sdlc("reconcile", str(rnd)), "verdict") != "COMPLETE":
+            raise AssertionError(f"the orientation round {rnd} did not reconcile to COMPLETE")
+        return rnd
+
 
 class JjFlow(unittest.TestCase):
     def setUp(self) -> None:
@@ -1616,24 +1631,122 @@ class Cycles(unittest.TestCase):
         self.assertIn("fixed item", (p.root / ".sdlc/archive/001/FOLLOWUPS.md").read_text())
         self.assertIn("first epic: E02", out)
         archive = p.root / ".sdlc/archive/001"
-        for name in ("BRIEF.md", "review", "specs", "orientation"):
+        for name in ("BRIEF.md", "review", "specs"):
             self.assertTrue((archive / name).exists(), name)
+        self.assertFalse((archive / "orientation").exists())
+        marker = json.loads((p.root / ".sdlc/orientation/stale.json").read_text())
+        self.assertEqual(marker["since"], p.sdlc("base").strip())
         self.assertTrue((p.root / ".sdlc/runs").is_dir())
         self.assertIn('mode = "audit"', (p.root / ".sdlc/config.toml").read_text())
         out = p.sdlc("status")
         self.assertEqual(p.field(out, "phase"), "brief")
         self.assertIn("cycle: 2", out)
         p.write(".sdlc/BRIEF.md", "---\nschema: sdlc-brief/2\n---\n\n# Need\n\nNext feature.\n")
-        p.write(".sdlc/orientation/INDEX.md", "# Orientation\n")
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "orient")
+        p.orient()
         p.write(".sdlc/review/INDEX.md", "# Review\n\nAll good.\n")
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "spec")
         p.spec()
         self.assertIn("earlier cycles used this id", p.sdlc("status"))
 
-    def test_review_only_cycle_keeps_the_map(self) -> None:
+    def test_review_only_cycle_keeps_the_map_and_writes_no_marker(self) -> None:
         p = self.p
         out = p.sdlc("new-cycle", "--mode", "build")
         self.assertIn("kept orientation/", out)
         self.assertIn("first epic: E01", out)
+        self.assertFalse((p.root / ".sdlc/orientation/stale.json").exists())
+        p.write(".sdlc/BRIEF.md", "---\nschema: sdlc-brief/2\n---\n\n# Need\n\nA feature.\n")
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "spec")
+
+
+class IncrementalOrientation(unittest.TestCase):
+    """A cycle that committed code keeps its map, marked stale for an incremental run."""
+
+    BRIEF = "---\nschema: sdlc-brief/2\n---\n\n# Need\n\nNext feature.\n"
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def committed_cycle(self) -> str:
+        """Commit a task's code, start the next cycle, and return the base revision it records."""
+        p = self.p
+        p.spec()
+        p.write("src/lib.py", "def base():\n    return 0\n\n\ndef helper():\n    return 2\n")
+        p.sh("jj", "commit", "-m", "feat: add helper", "src/lib.py")
+        task = p.root / ".sdlc/specs/E01-core/TASK-01-feature.md"
+        task.write_text(task.read_text().replace("status: queued", "status: committed"))
+        p.sdlc("new-cycle", "--mode", "build")
+        p.write(".sdlc/BRIEF.md", self.BRIEF)
+        return p.sdlc("base").strip()
+
+    def test_a_committed_cycle_keeps_the_map_and_writes_the_marker(self) -> None:
+        p = self.p
+        base = self.committed_cycle()
+        self.assertTrue((p.root / ".sdlc/orientation/INDEX.md").is_file())
+        self.assertFalse((p.root / ".sdlc/archive/001/orientation").exists())
+        marker = p.root / ".sdlc/orientation/stale.json"
+        self.assertEqual(marker.read_text(), json.dumps({"since": base}) + "\n")
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "orient")
+        self.assertEqual(p.field(out, "doc"), f"{p.field(out, 'kit')}/phases/orient.md")
+        self.assertIn(base, p.field(out, "next"))
+
+    def test_new_run_takes_the_marker_revision_and_snapshots_the_changes_since_it(self) -> None:
+        p = self.p
+        base = self.committed_cycle()
+        p.write("src/lib.py", "def base():\n    return 1\n\n\ndef helper():\n    return 2\n")
+        p.sh("jj", "commit", "-m", "fix: return one from base", "src/lib.py")
+        out = p.sdlc("new-run", "O")
+        self.assertEqual(p.field(out, "since"), base)
+        rnd = p.root / p.field(out, "round")
+        self.assertEqual(json.loads((rnd.parent / "run.json").read_text())["since"], base)
+        p.sdlc("snapshot", str(rnd))
+        self.assertEqual((rnd / "subject.txt").read_text(), "src/lib.py\n")
+        p.sdlc("packet", str(rnd), "cartographer")
+        packet = (rnd / "cartographer.packet.md").read_text()
+        self.assertIn("In the project root:\n- `src/lib.py`\n- `.sdlc/orientation/INDEX.md`\n",
+                      packet)
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "orient")
+        self.assertIn(f"run: {rnd.parent.name}  round: round-01", out)
+
+    def test_a_complete_run_with_that_revision_clears_the_phase(self) -> None:
+        p = self.p
+        base = self.committed_cycle()
+        p.write("README.md", "project\n\nMore.\n")
+        p.sh("jj", "commit", "-m", "docs: extend the readme", "README.md")
+        other = p.sdlc("base").strip()
+        rnd = p.orient("--since", other)
+        self.assertEqual(json.loads((rnd.parent / "run.json").read_text())["since"], other)
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "orient")
+        self.assertIn(base, p.field(out, "next"))
+        rnd = p.orient()
+        self.assertEqual(json.loads((rnd.parent / "run.json").read_text())["since"], base)
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "spec")
+        self.assertNotIn("since:", p.sdlc("new-run", "O"))
+
+    def test_a_root_without_a_vcs_still_archives_the_map(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            def sdlc(*args: str) -> str:
+                proc = subprocess.run(["python3", str(CLI), *args, "--root", tmp],
+                                      capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                return proc.stdout + proc.stderr
+
+            sdlc("init")
+            Path(tmp, ".sdlc/orientation").mkdir()
+            Path(tmp, ".sdlc/orientation/INDEX.md").write_text("# Orientation\n")
+            Path(tmp, ".sdlc/specs/E01-core").mkdir()
+            Path(tmp, ".sdlc/specs/E01-core/TASK-01-feature.md").write_text(
+                TASK.replace("status: queued", "status: committed"))
+            sdlc("new-cycle", "--mode", "build")
+            self.assertTrue(Path(tmp, ".sdlc/archive/001/orientation/INDEX.md").is_file())
+            self.assertFalse(Path(tmp, ".sdlc/orientation").exists())
 
 
 class Migration(unittest.TestCase):

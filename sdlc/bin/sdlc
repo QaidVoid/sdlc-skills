@@ -1066,6 +1066,24 @@ def workspace_phase(root: Path, cfg: dict,
     return phase, target, action, problems
 
 
+def stale_revision(root: Path) -> str | None:
+    """Return the revision a stale orientation marker names, until a run from it is COMPLETE."""
+    marker = root / STATE / "orientation" / "stale.json"
+    if not marker.is_file():
+        return None
+    since = read_json(marker).get("since")
+    if not isinstance(since, str) or not since.strip():
+        raise Fail(f"{relpath(root, marker)}: since must name a revision")
+    for run_dir in sorted(runs_dir(root).glob("O[0-9][0-9][0-9][0-9]-*")):
+        if load_run(run_dir).get("since") != since:
+            continue
+        rounds = round_dirs(run_dir)
+        last = rounds[-1] / "RECONCILED.md" if rounds else None
+        if last and last.is_file() and read_frontmatter(last).get("verdict") == "COMPLETE":
+            return None
+    return since
+
+
 def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
     """Derive the current phase, its target, the next action, and blocking problems."""
     st = root / STATE
@@ -1086,6 +1104,8 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
         index = st / "ORIENTATION.md"
     if not index.is_file() or PLACEHOLDER.search(index.read_text(encoding="utf-8")):
         return "orient", None, "invoke sdlc-orient", []
+    if since := stale_revision(root):
+        return "orient", None, f"invoke sdlc-orient to refresh the map for the changes since {since}", []
     if mode == "research":
         return research_phase(root)
     if mode == "review":
@@ -1400,6 +1420,8 @@ def cmd_new_run(args: argparse.Namespace) -> int:
         slug = "dossier"
     else:
         slug = "orientation"
+        if not run["since"]:
+            run["since"] = stale_revision(root)
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug):
         raise Fail(f"slug must be lowercase words joined by hyphens, got {slug!r}")
     runs = runs_dir(root)
@@ -1411,6 +1433,8 @@ def cmd_new_run(args: argparse.Namespace) -> int:
     (run_dir / "round-01").mkdir(parents=True)
     (run_dir / "run.json").write_text(json.dumps(run, indent=2) + "\n", encoding="utf-8")
     print(f"run: {relpath(root, run_dir)}\nround: {relpath(root, run_dir / 'round-01')}")
+    if kind == "O" and run["since"]:
+        print(f"since: {run['since']}")
     print_round_models(load_config(root), kind, 1)
     return 0
 
@@ -1520,7 +1544,8 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     """Freeze a round: snapshot.json, subject.txt, roles.txt, assign.json, and diff.patch.
 
     Task and close runs also get a copy of each subject file under `files/`, and from round 2
-    `delta.patch`, the change since the previous round.
+    `delta.patch`, the change since the previous round. An orientation or review run that names a
+    revision takes the files changed since it as the subject.
     """
     root = find_root(args.root)
     cfg = load_config(root)
@@ -1537,7 +1562,7 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
         if not changes:
             raise Fail("nothing to review: the working copy has no changes")
         subject = [c for c in changes if (root / c).is_file()]
-    elif kind == "R" and run.get("since") and not run.get("subject"):
+    elif kind in ("O", "R") and run.get("since") and not run.get("subject"):
         subject = [c for c in changed_files(root, vcs, run["since"]) if (root / c).is_file()]
     elif kind == "S":
         subject = spec_subject(root, root / run["epic"])
@@ -3124,7 +3149,7 @@ def orientation_paths(root: Path) -> list[str]:
     own = root / STATE / "orientation"
     maps = [path for path in (own, *root.glob(f"*/{STATE}/orientation")) if path.is_dir()]
     return sorted(relpath(root, path) for folder in maps for path in folder.rglob("*")
-                  if path.is_file())
+                  if path.is_file() and path.name != "stale.json")
 
 
 def earlier_file(rnd: Round, name: str) -> Path | None:
@@ -3788,12 +3813,14 @@ def cmd_new_cycle(args: argparse.Namespace) -> int:
     """Archive a finished piece of work and start the next one in the given mode.
 
     The archive is built under `archive/NNN.partial` with a plan file, so an interrupted run
-    resumes where it stopped. It becomes `archive/NNN` only when everything has moved.
+    resumes where it stopped. It becomes `archive/NNN` only when everything has moved. A cycle
+    that committed code keeps the orientation and marks it stale for an incremental run.
     """
     root = find_root(args.root)
     if args.mode not in MODES:
         raise Fail(f"mode must be one of {', '.join(MODES)}")
     st = root / STATE
+    vcs = detect_vcs(root)
     partials = sorted((st / "archive").glob("*.partial")) if (st / "archive").is_dir() else []
     if partials:
         partial = partials[-1]
@@ -3821,7 +3848,7 @@ def cmd_new_cycle(args: argparse.Namespace) -> int:
     if final.exists():
         raise Fail(f"{relpath(root, final)} already exists")
     names = ["BRIEF.md", "review", "HANDOFF.md", "BLOCKED.md", "VERIFY.md", "specs", "pr", "gates"]
-    if plan["committed"]:
+    if plan["committed"] and vcs == "none":
         names += ["orientation", "ORIENTATION.md"]
     if args.mode == "research":
         names.append("research")
@@ -3852,6 +3879,13 @@ def cmd_new_cycle(args: argparse.Namespace) -> int:
             kept = [line for line in lines if not re.match(r"^- \[[x-]\]", line)]
             followups.write_text("\n".join(kept).rstrip() + "\n", encoding="utf-8")
     shutil.rmtree(scratch_dir(root), ignore_errors=True)
+    since = None
+    if plan["committed"] and vcs != "none" and (
+            (st / "orientation").is_dir() or (st / "ORIENTATION.md").is_file()):
+        since = base_revision(root, vcs)
+        (st / "orientation").mkdir(exist_ok=True)
+        (st / "orientation" / "stale.json").write_text(
+            json.dumps({"since": since}) + "\n", encoding="utf-8")
     nxt = {"cycle": plan["cycle"] + 1, "first_epic": plan["first_epic"]}
     (st / "cycle.json").write_text(json.dumps(nxt, indent=2) + "\n", encoding="utf-8")
     (partial / "new-cycle.json").unlink()
@@ -3860,7 +3894,9 @@ def cmd_new_cycle(args: argparse.Namespace) -> int:
     if closed:
         print(f"moved {len(closed)} closed follow-ups to the archive. Open ones stay")
     print(f"cycle: {nxt['cycle']}  mode: {args.mode}  first epic: E{nxt['first_epic']:02d}")
-    if not plan["committed"] and ((st / "orientation").is_dir() or (st / "ORIENTATION.md").is_file()):
+    if since:
+        print(f"stale: {STATE}/orientation/stale.json  since: {since}")
+    elif not plan["committed"] and ((st / "orientation").is_dir() or (st / "ORIENTATION.md").is_file()):
         print("kept orientation/: the archived cycle committed no code")
     return 0
 
@@ -4283,7 +4319,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--task", help="task id or file, for T runs")
     p.add_argument("--epic", help="epic id or file, for S and X runs")
     p.add_argument("--slug", help="run slug, for R runs")
-    p.add_argument("--since", help="revision whose later changes form the subject, for R runs")
+    p.add_argument("--since", help="revision whose later changes form the subject, for R and O runs")
     p.add_argument("--subject", nargs="*", help="files or directories to review, for R runs")
     p = add("new-round", cmd_new_round, "open the next round after REWORK")
     p.add_argument("run")

@@ -71,8 +71,9 @@ judgment calls it cannot.
   something new, run `$SDLC new-cycle --mode <mode>`. It archives the brief,
   review, specs, PR drafts, gate results, and closed follow-ups to
   `.sdlc/archive/<NNN>/`. It keeps the config, decisions, open follow-ups,
-  and runs, and continues epic numbering. It also archives the orientation when the cycle committed
-  code, so the map is rebuilt. Then start again from the brief.
+  and runs, and continues epic numbering. It keeps the orientation when the cycle committed
+  code and marks it stale, so the next `orient` phase refreshes the map instead of rebuilding
+  it. Then start again from the brief.
 
 ## 3. Workspaces
 

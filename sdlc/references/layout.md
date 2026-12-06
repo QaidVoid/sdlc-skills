@@ -17,6 +17,7 @@ snapshot never sees the rest.
     BRIEF.md                the current request
     HANDOFF.md              notes for the next session, written by sdlc handoff
     orientation/            repository map: INDEX.md, journeys.md, risks.md, modules/
+      stale.json            marks the map stale for a revision, written by sdlc new-cycle
     review/                 latest deep review: INDEX.md plus one file per area
     research/               research mode: evidence/, spikes/, OPTIONS.md, ROADMAP.md, DECISION.md
     cycle.json              cycle number and the first epic id it may use
