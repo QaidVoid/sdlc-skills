@@ -1749,6 +1749,62 @@ class IncrementalOrientation(unittest.TestCase):
             self.assertFalse(Path(tmp, ".sdlc/orientation").exists())
 
 
+class DroppedTasks(unittest.TestCase):
+    """A dropped task is abandoned: never scheduled, never committed, never in the way."""
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def two_tasks(self) -> tuple[Path, Path]:
+        """Write a spec whose epic is ready for work, with two tasks. Return their files."""
+        p = self.p
+        p.spec()
+        second = p.write(".sdlc/specs/E01-core/TASK-02-more.md",
+                         TASK.replace("E01-T01", "E01-T02").replace("feature function",
+                                                                     "second function"))
+        p.sdlc("set", "E01", "status=clean")
+        p.sdlc("gates")
+        p.sdlc("set", "E01", f"base_rev={p.sdlc('base').strip()}")
+        return p.root / ".sdlc/specs/E01-core/TASK-01-feature.md", second
+
+    def test_a_dropped_task_is_skipped_and_its_epic_closes(self) -> None:
+        p = self.p
+        first, second = self.two_tasks()
+        out = p.sdlc("status")
+        self.assertEqual((p.field(out, "phase"), p.field(out, "target")), ("task", "E01-T01"))
+        p.sdlc("set", "E01-T01", "status=dropped")
+        out = p.sdlc("status")
+        self.assertEqual((p.field(out, "phase"), p.field(out, "target")), ("task", "E01-T02"))
+        self.assertIn("E01-T01  dropped  risk=low", out)
+        second.write_text(second.read_text().replace("status: queued", "status: committed"))
+        out = p.sdlc("status")
+        self.assertEqual((p.field(out, "phase"), p.field(out, "target")), ("close", "E01"))
+        self.assertEqual(first.read_text().split("status: ")[1].splitlines()[0], "dropped")
+
+    def test_the_cycle_is_done_with_one_committed_and_one_dropped_task(self) -> None:
+        p = self.p
+        _, second = self.two_tasks()
+        p.sdlc("set", "E01-T01", "status=dropped")
+        second.write_text(second.read_text().replace("status: queued", "status: committed"))
+        p.sdlc("set", "E01", "status=done")
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "done")
+        self.assertNotIn("problem:", out)
+        out = p.sdlc("new-cycle", "--mode", "build")
+        self.assertNotIn("unfinished tasks", out)
+
+    def test_check_commit_and_record_commit_refuse_a_dropped_task(self) -> None:
+        p = self.p
+        p.spec()
+        p.sdlc("set", "E01-T01", "status=dropped")
+        for command in ("check-commit", "record-commit"):
+            out = p.sdlc(command, "E01-T01", code=2)
+            self.assertIn("E01-T01 is dropped", out)
+
+
 class Migration(unittest.TestCase):
     PLAN = """---
 schema: sdlc-migration/1

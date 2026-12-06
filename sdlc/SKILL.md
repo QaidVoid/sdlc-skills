@@ -130,6 +130,9 @@ repository" at a workspace root, ask which one.
   `$SDLC park <task>`, which sets its work aside and records how to restore
   it. Park an epic with `$SDLC set <epic> status=blocked`. Write the entry in
   `BLOCKED.md` and continue with whatever status says next.
+- To abandon a task, run `$SDLC set <task> status=dropped` and log the
+  reason in `DECISIONS.md`. A dropped task is never scheduled and never
+  committed. It counts as done for its epic and never blocks the cycle.
 - Disputes between agents go to the arbiter, never to the user. See
   `$KIT/references/loop.md`.
 

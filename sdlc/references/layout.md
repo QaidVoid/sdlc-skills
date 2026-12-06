@@ -106,6 +106,7 @@ hand edit.
 ```
 queued -> tests -> implementing -> reviewing -> clean -> committed
                                      any state -> blocked
+                                     any state -> dropped
 ```
 
 `tests` is skipped when `test_first` is false. At most one task is active
@@ -113,7 +114,9 @@ queued -> tests -> implementing -> reviewing -> clean -> committed
 `sdlc park`, which moves its work out of the working copy and records
 `parked` and `restore` in its frontmatter, with an entry in `BLOCKED.md`. It never stops other runnable tasks. The next task
 is the first `queued` task, in epic and task order, whose `depends_on` tasks
-are all committed.
+are all committed. A `dropped` task was abandoned with
+`sdlc set <task> status=dropped`: it is never scheduled or committed, counts
+as done for its epic, and never blocks the cycle.
 
 ## Epic states
 
