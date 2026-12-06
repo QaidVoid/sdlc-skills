@@ -1848,6 +1848,95 @@ class ConfirmCommands(unittest.TestCase):
         self.assertIn("[run] confirm_commands must be true or false", p.sdlc("status", code=2))
 
 
+class QuickMode(unittest.TestCase):
+    """Quick mode writes a one task spec from the brief and runs it to a commit."""
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+        config = self.p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('mode = "build"', 'mode = "quick"'))
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def start_quick_task(self) -> Path:
+        p = self.p
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "quick")
+        out = p.sdlc("quick", "--subject", "feat(core): add feature function", "--file", "src/")
+        self.assertEqual(out.strip(), "task: E01-T01")
+        p.sdlc("set", "E01", "status=clean")
+        p.sdlc("gates")
+        base = p.sdlc("base").strip()
+        p.sdlc("set", "E01", f"base_rev={base}")
+        out = p.sdlc("new-run", "T", "--task", "E01-T01")
+        rnd = p.root / p.field(out, "round")
+        p.sdlc("set", "E01-T01", "status=tests")
+        p.write("tests/feature.txt", "feature_x returns 1\n")
+        p.report(rnd, "test-author", "test-author", "COMPLETE",
+                 tests=["tests/feature.txt"], filter="feature_x", covers=["AC-01"])
+        p.sdlc("run", str(rnd / "red"), "test_focused", "--filter", "feature_x", code=1)
+        p.sdlc("freeze", str(rnd / "tests.sha256"), "tests/feature.txt")
+        p.write("src/lib.py", "def base():\n    return 0\n\n\ndef feature_x(items=(1,)):\n"
+                             "    return 1\n")
+        return rnd
+
+    def test_init_and_the_config_template_accept_quick(self) -> None:
+        p = self.p
+        p.sdlc("init", "--mode", "quick")
+        head = TEMPLATE.read_text().split('mode = "build"')[0]
+        self.assertIn("quick", head)
+        self.assertIn("mode must be one of", p.sdlc("init", "--mode", "nope", code=2))
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('mode = "quick"', 'mode = "build"'))
+        self.assertIn("needs mode", p.sdlc("quick", "--subject", "feat(x): add one", code=2))
+
+    def test_quick_writes_the_spec_and_reaches_done(self) -> None:
+        p = self.p
+        rnd = self.start_quick_task()
+        index = (p.root / ".sdlc/specs/INDEX.md").read_text()
+        self.assertIn("schema: sdlc-spec/2", index.split("---")[1])
+        self.assertIn("mode: quick", index.split("---")[1])
+        self.assertIn("| E01 | A feature. | E01-S01 |", index)
+        epic = (p.root / ".sdlc/specs/E01-quick/EPIC.md").read_text()
+        self.assertIn("status: clean", epic.split("---")[1])
+        story = (p.root / ".sdlc/specs/E01-quick/STORY-01-quick.md").read_text()
+        self.assertIn("- AC-01: A feature.", story)
+        task = (p.root / ".sdlc/specs/E01-quick/TASK-01-quick.md").read_text()
+        self.assertIn("test_first: true", task.split("---")[1])
+        self.assertIn("A feature.", task.split("# E01-T01")[1].split("## Covers")[0])
+        self.assertIn("- src/", task)
+        self.assertIn("- tests/", task)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.clean_critic(rnd, "correctness")
+        p.clean_critic(rnd, "tests",
+                       checks=[f".sdlc/runs/{rnd.parent.name}/round-01/checks/test-1.receipt.json"])
+        p.clean_critic(rnd, "standards")
+        p.clean_critic(rnd, "design")
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "COMPLETE")
+        p.sdlc("set", "E01-T01", "status=clean")
+        out = p.sdlc("check-commit", "E01-T01")
+        p.sh("sh", "-c", p.field(out, "commit"))
+        out = p.sdlc("record-commit", "E01-T01")
+        self.assertTrue(p.field(out, "committed"))
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "done")
+
+    def test_a_bad_subject_writes_nothing(self) -> None:
+        p = self.p
+        out = p.sdlc("quick", "--subject", "add the thing", code=2)
+        self.assertIn("subject must be", out)
+        self.assertFalse((p.root / ".sdlc/specs/INDEX.md").exists())
+        self.assertFalse((p.root / ".sdlc/specs/E01-quick").exists())
+
+    def test_a_second_quick_fails(self) -> None:
+        p = self.p
+        p.sdlc("quick", "--subject", "feat(core): add feature function")
+        out = p.sdlc("quick", "--subject", "feat(core): add another function", code=2)
+        self.assertIn("already exists", out)
+
+
 class Migration(unittest.TestCase):
     PLAN = """---
 schema: sdlc-migration/1

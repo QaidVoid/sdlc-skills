@@ -39,11 +39,12 @@ judgment calls it cannot.
 
 | Phase | Action |
 | --- | --- |
-| `brief` | Write the user's request into `.sdlc/BRIEF.md`, then set `mode` in `config.toml`. Use `research` to decide whether or how to make a big change. Use `review` for a review with no changes, which needs no brief. Use `audit` for a review followed by fixes. Use `rewrite` for a reimplementation in a new language or framework. Use `build` for everything else. Set `[docs] site` to `vitepress` when the user wants a documentation website. Ask only what you cannot infer. |
+| `brief` | Write the user's request into `.sdlc/BRIEF.md`, then set `mode` in `config.toml`. Use `research` to decide whether or how to make a big change. Use `review` for a review with no changes, which needs no brief. Use `audit` for a review followed by fixes. Use `rewrite` for a reimplementation in a new language or framework. Use `quick` for a change small enough for one task, with no orientation, spec review, or close run. Use `build` for everything else. Set `[docs] site` to `vitepress` when the user wants a documentation website. Ask only what you cannot infer. |
 | `orient` | Invoke `sdlc-orient`. |
 | `configure` | Fill `[commands]` from the Commands section of `orientation/INDEX.md`. With `[docs] site = "vitepress"`, add the `docs` and `docs_verify` keys from `$KIT/references/docs-site.md`. Show the commands to the user. Ask once for confirmation when status prints `confirm: yes`. Skip the question when the user supplied them. |
 | `review` | Invoke `sdlc-review`. |
 | `explore`, `dossier`, `dossier-review`, `decide` | Invoke `sdlc-research`. Never choose the option yourself. |
+| `quick` | Run `$SDLC quick --subject "<commit subject>"`. It writes the one task spec from the brief. |
 | `spec` | Invoke `sdlc-spec`. When status lists problems, fix them in the spec files. |
 | `spec-review` | Invoke `sdlc-spec-review` for the target epic. |
 | `gates` | Invoke `sdlc-gates`. |

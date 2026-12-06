@@ -11,6 +11,8 @@ schema = "sdlc-config/2"
 # rewrite: a reimplementation in a new language or framework. Adds the
 # migration plan in specs/migration/ with parity tests against the
 # original, and the performance plan in specs/PERF.md with stretch targets.
+# quick: one small change. `sdlc quick` writes a one task spec, with no
+# orientation, spec review, or close run.
 mode = "build"
 
 [commands]

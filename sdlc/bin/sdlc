@@ -56,7 +56,7 @@ MEASURE_KEYS = ("bench", "size")
 TASK_STATES = ("queued", "tests", "implementing", "reviewing", "clean", "committed", "blocked",
                "dropped")
 ACTIVE_STATES = {"tests", "implementing", "reviewing"}
-MODES = ("build", "audit", "rewrite", "review", "research")
+MODES = ("build", "audit", "rewrite", "review", "research", "quick")
 EPIC_STATES = ("draft", "review", "clean", "closing", "done", "blocked")
 STRING_KEYS = {"commit", "base_rev", "url", "id", "epic", "story"}
 STATUS_BY_KIND = {
@@ -1111,10 +1111,12 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
     index = st / "orientation" / "INDEX.md"
     if (st / "ORIENTATION.md").is_file() and not index.is_file():
         index = st / "ORIENTATION.md"
-    if not index.is_file() or PLACEHOLDER.search(index.read_text(encoding="utf-8")):
-        return "orient", None, "invoke sdlc-orient", []
-    if since := stale_revision(root):
-        return "orient", None, f"invoke sdlc-orient to refresh the map for the changes since {since}", []
+    if mode != "quick":
+        if not index.is_file() or PLACEHOLDER.search(index.read_text(encoding="utf-8")):
+            return "orient", None, "invoke sdlc-orient", []
+        if since := stale_revision(root):
+            return ("orient", None,
+                    f"invoke sdlc-orient to refresh the map for the changes since {since}", [])
     if mode == "research":
         return research_phase(root)
     if mode == "review":
@@ -1128,6 +1130,8 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
     if cfg.get("mode", "build") == "audit" and not review_done(root):
         return "review", None, "invoke sdlc-review", []
     if not (specs_dir(root) / "INDEX.md").is_file():
+        if mode == "quick":
+            return ("quick", None, 'run `sdlc quick --subject "<commit subject>"`', [])
         return "spec", None, "invoke sdlc-spec", []
     problems = lint_specs(root, cfg)
     if problems:
@@ -1162,7 +1166,7 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
                 return "pr", task["id"], f"invoke sdlc-pr to draft {task['id']}", []
     for epic in epics:
         etasks = [t for t in tasks if t.get("epic") == epic.get("id")]
-        if (epic.get("status") in ("clean", "closing") and etasks
+        if (mode != "quick" and epic.get("status") in ("clean", "closing") and etasks
                 and all(t.get("status") in ("committed", "dropped") for t in etasks)):
             return "close", epic["id"], f"invoke sdlc-close for {epic['id']}", []
         if cadence == "per_epic" and epic.get("status") == "done" and epic["id"] not in drafted_epics:
@@ -3831,6 +3835,137 @@ def cmd_tmp(args: argparse.Namespace) -> int:
     return 0
 
 
+def brief_need(root: Path) -> str:
+    """Return the Need paragraph of the brief, or an empty string when it has none."""
+    brief = root / STATE / "BRIEF.md"
+    match = re.search(r"^# Need\s*$(.*?)(?=^# |\Z)", brief.read_text(encoding="utf-8"),
+                      re.MULTILINE | re.DOTALL)
+    return "\n".join(lines_of(match.group(1))).strip() if match else ""
+
+
+def first_sentence(text: str) -> str:
+    """Return the first sentence of a prose block, or the whole block without one."""
+    match = re.search(r"\s*\S.*?[.!?]", text, re.DOTALL)
+    return " ".join(match.group(0).split()) if match else " ".join(text.split())
+
+
+def cmd_quick(args: argparse.Namespace) -> int:
+    """Write a one task spec from the brief in quick mode."""
+    root = find_root(args.root)
+    cfg = load_config(root)
+    if cfg.get("mode", "build") != "quick":
+        raise Fail('sdlc quick needs mode = "quick" in .sdlc/config.toml')
+    brief = root / STATE / "BRIEF.md"
+    if not brief.is_file() or PLACEHOLDER.search(brief.read_text(encoding="utf-8")):
+        raise Fail(f"write the user's request into {STATE}/BRIEF.md first")
+    index = specs_dir(root) / "INDEX.md"
+    if index.is_file():
+        raise Fail(f"{relpath(root, index)} already exists. Run sdlc new-cycle first")
+    problems = subject_problems(args.subject)
+    if problems:
+        raise Fail("\n".join(problems))
+    need = brief_need(root)
+    if not need:
+        raise Fail(f"the Need section of {STATE}/BRIEF.md is empty")
+    epic = f"E{cycle_info(root)['first_epic']:02d}"
+    sentence = first_sentence(need)
+    tests = next((d for d in ("tests/", "test/") if (root / d).is_dir()), "tests/")
+    files = args.file or ["**"]
+    index_text = f"""---
+schema: sdlc-spec/2
+mode: quick
+---
+
+# Quick spec
+
+## Epics
+
+| Epic | Outcome | Stories |
+| --- | --- | --- |
+| {epic} | {sentence} | {epic}-S01 |
+"""
+    epic_text = f"""---
+schema: sdlc-epic/2
+id: {epic}
+status: clean
+base_rev: ""
+---
+
+# {epic} Quick
+
+## Outcome
+
+{sentence}
+"""
+    story_text = f"""---
+schema: sdlc-story/2
+id: {epic}-S01
+epic: {epic}
+---
+
+# {epic}-S01 Quick
+
+## Acceptance criteria
+
+- AC-01: {sentence}
+"""
+    scope = "\n".join(f"- {item}" for item in files)
+    task_text = f"""---
+schema: sdlc-task/2
+id: {epic}-T01
+epic: {epic}
+story: {epic}-S01
+status: queued
+risk: {args.risk}
+test_first: true
+depends_on: []
+commit: ""
+---
+
+# {epic}-T01 Quick task
+
+## Goal
+
+{need}
+
+## Covers
+
+- AC-01
+
+## Interface
+
+The tests pin the behavior this task adds.
+
+## Files in scope
+
+{scope}
+
+## Tests in scope
+
+- {tests}
+
+## Commit subject
+
+{args.subject}
+"""
+    epic_dir = specs_dir(root) / f"{epic}-quick"
+    epic_dir.mkdir(parents=True)
+    try:
+        index.write_text(index_text, encoding="utf-8")
+        (epic_dir / "EPIC.md").write_text(epic_text, encoding="utf-8")
+        (epic_dir / "STORY-01-quick.md").write_text(story_text, encoding="utf-8")
+        (epic_dir / "TASK-01-quick.md").write_text(task_text, encoding="utf-8")
+        problems = lint_specs(root, cfg)
+        if problems:
+            raise Fail("\n".join(problems))
+    except BaseException:
+        shutil.rmtree(epic_dir, ignore_errors=True)
+        index.unlink(missing_ok=True)
+        raise
+    print(f"task: {epic}-T01")
+    return 0
+
+
 def cmd_new_cycle(args: argparse.Namespace) -> int:
     """Archive a finished piece of work and start the next one in the given mode.
 
@@ -4391,6 +4526,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("handoff", cmd_handoff, "write the handoff for the next session")
     p.add_argument("--notes", action="append", default=[], metavar="TEXT",
                    help="one line the next session must know. Repeat it for each line")
+    p = add("quick", cmd_quick, "write a one task spec from the brief. Needs mode = \"quick\"")
+    p.add_argument("--subject", required=True, help="commit subject for the task")
+    p.add_argument("--file", action="append", default=[], metavar="GLOB",
+                   help="files in scope. Repeat for each glob")
+    p.add_argument("--risk", default="low",
+                   help="risk tier from [review] task_critics. Default: low")
     p = add("new-cycle", cmd_new_cycle, "archive finished work and start the next piece")
     p.add_argument("--mode", required=True, help=f"one of {', '.join(MODES)}")
     p.add_argument("--force", action="store_true", help="archive unfinished tasks too")
