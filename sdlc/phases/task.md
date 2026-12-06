@@ -14,8 +14,8 @@ Follow `$KIT/references/loop.md` for every round.
 1. Read `.sdlc/config.toml`, the task file, its story, and
    `.sdlc/orientation/INDEX.md` with the module files the task touches. Read
    each of `$KIT/references/{loop,schema,roles,gates}.md` only if this session
-   has not read it yet. Builder and critic packets carry the same module files,
-   not the whole map.
+   has not read it yet. The builder packet names the module files of the
+   story's affected modules, not the whole map.
 2. If the task is already active, resume from its latest round instead of
    starting over. If status sent you through `sdlc-gates` while the task was
    active, its reports carry a stale config. Run
@@ -27,13 +27,13 @@ Follow `$KIT/references/loop.md` for every round.
    `base_rev` is empty, run `$SDLC set <epic> base_rev=<printed revision>`.
 4. Run `$SDLC new-run T --task <task id>`.
 
-In rewrite mode, the test author and builder packets add
+In rewrite mode, the prompts of the test author and the builder also name
 `$KIT/references/migration.md`, `specs/migration/INDEX.md`, and the
 inventory files that hold the task's `ports`. For a task with
 `ports`, the test author records parity fixtures by running the original,
 and the `parity` critic reviews the round.
 
-For an `area: docs` task, the builder packet adds
+For an `area: docs` task, the builder's prompt also names
 `$KIT/references/docs-site.md` and `specs/DOCS.md`, and the `docs` and
 `docs_verify` gate keys prove the site builds and its examples run. Give the
 `visual` critic a browser tool when the harness has one.
@@ -44,29 +44,28 @@ Skip this step when `test_first` is false.
 
 1. Run `$SDLC set <task> status=tests`.
 2. Spawn a fresh `test-author` on the `test_author` model printed by
-   `new-run` or `new-round`. Its packet has
-   the task, its story, the `Interface`, `Tests in scope`, the test rules in
-   `roles.md`, and the output path `<round>/test-author.md`. It never sees an
-   implementation.
+   `new-run` or `new-round`: run `$SDLC packet <round> test-author`, then give
+   it a prompt of one line that names the packet path and says to do what it
+   says. The packet names the task, its story, and the report path. A test
+   author never sees an implementation.
 3. Run `$SDLC run <round>/red test_focused --filter <filter>`, or
    `$SDLC run <round>/red test` when `test_focused` is empty. It must fail.
    If it passes, the tests do not test the new behavior. Respawn the test
-   author once with the log. If it passes again, park the task as in
-   step 5.5.
+   author once with a new packet and the log path in its prompt. If it passes
+   again, park the task as in step 5.5.
 4. Run `$SDLC freeze <round>/tests.sha256 <test files>`.
 
 ## 3. Build
 
 1. Run `$SDLC set <task> status=implementing`.
-2. Spawn a fresh `builder` on the `builder` model printed for this round.
-   Its packet has the
-   task, its story, the orientation excerpt, the test files and filter, the
-   engineering standard and dependency policy in `gates.md`, its output path
-   `<round>/builder.md`, and from round 2 the previous `RECONCILED.md`. It
-   adds dependencies only with `$SDLC run <round>/deps --dep "<command>"`.
+2. Spawn a fresh `builder` on the `builder` model printed for this round:
+   run `$SDLC packet <round> builder`, then give it a prompt of one line that
+   names the packet path and says to do what it says. The builder adds
+   dependencies only with `$SDLC run <round>/deps --dep "<command>"`.
 3. Run `$SDLC freeze --check <latest tests.sha256 in the run>`. If a frozen
-   test changed, respawn the builder with the output, telling it to restore the
-   tests and use `test_disputes` instead.
+   test changed, respawn the builder with a new packet and a prompt that quotes
+   the output, tells it to restore the tests, and says to use `test_disputes`
+   instead.
 4. In jj with `auto-track` not `all()`, run `jj file track` on the new
    files.
 
@@ -87,15 +86,15 @@ Skip this step when `test_first` is false.
 ## 5. Critique, verify, reconcile
 
 1. Spawn every instance in `roles.txt` at once, each with the model
-   `snapshot` assigned. Each packet has the snapshot,
-   `diff.patch`, `subject.txt`, the receipts, the builder report, the task
-   and story, and from round 2 the previous `RECONCILED.md`. The `tests`
-   critic also gets the mutation log. The `standards` critic also gets the
-   logs of advisory keys. The `perf` critic also gets the `bench` and `size`
-   logs from `.sdlc/gates/` as the baseline.
-2. Spawn verifiers on their assigned verifier models, then run
+   `snapshot` assigned. For each, run `$SDLC packet <round> <instance>`, then
+   give it a prompt of one line that names the packet path and says to do what
+   it says. The `perf` critic's prompt also names the `bench` and `size` logs
+   in `.sdlc/gates/` as the baseline.
+2. Spawn a verifier for each instance on its assigned verifier model, with
+   `$SDLC packet <round> v-<instance>` and the same one-line prompt. Then run
    `$SDLC reconcile <round>` and follow `loop.md`.
-3. On ARBITRATE, spawn the `arbiter` on the model `snapshot` printed.
+3. On ARBITRATE, spawn the `arbiter` on the model `snapshot` printed, with
+   `$SDLC packet <round> arbiter` and the same prompt.
 4. On REWORK, run `$SDLC new-round <run>`. If an UPHELD ruling says a frozen
    test is wrong, spawn a fresh test author first to fix that test, then
    freeze again in the new round. Go back to step 3.2 with a fresh builder.

@@ -14,6 +14,7 @@ import tempfile
 import time
 import tomllib
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
@@ -223,6 +224,7 @@ class JjFlow(unittest.TestCase):
         rnd = p.build_round_one(buggy=True)
         out = p.sdlc("snapshot", str(rnd))
         self.assertEqual(p.field(out, "roles"), "correctness tests standards design")
+        p.sdlc("packet", str(rnd), "correctness")
         p.gate(rnd)
         p.report(rnd, "correctness", "critic", "FINDINGS",
                  findings=[{"id": "F001", "severity": "major", "claim": "index out of range",
@@ -269,6 +271,10 @@ class JjFlow(unittest.TestCase):
         p.sh("sh", "-c", command)
         out = p.sdlc("record-commit", "E01-T01")
         self.assertTrue(p.field(out, "committed"))
+        verification = (p.root / ".sdlc/specs/E01-core/TASK-01-feature.VERIFICATION.md").read_text()
+        reports = verification.split("## Reports\n")[1]
+        self.assertIn("round-01/correctness.md", reports)
+        self.assertNotIn("packet.md", reports)
         out = p.sdlc("status")
         self.assertEqual(p.field(out, "phase"), "close")
 
@@ -2016,6 +2022,305 @@ class Usage(unittest.TestCase):
         orient = p.root / p.field(p.sdlc("new-run", "O"), "round")
         p.sdlc("snapshot", str(orient))
         self.assertIn("builder is not", self.record(orient, "builder", 1, 0, code=2))
+
+
+KIT_DIR = CLI.parents[1]
+
+
+def source_lines(doc: str, title: str, level: int = 2) -> list[str]:
+    """Return the non-blank lines of a kit reference section, up to the next heading."""
+    mark = "#" * level
+    lines = (KIT_DIR / "references" / doc).read_text().splitlines()
+    start = lines.index(f"{mark} {title}")
+    stop = next((i for i in range(start + 1, len(lines))
+                 if re.match(rf"#{{1,{level}}} ", lines[i])), len(lines))
+    return [line for line in lines[start:stop] if line.strip()]
+
+
+class Packet(unittest.TestCase):
+    """One command writes each child's packet from the files of its round."""
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+        config = self.p.root / ".sdlc/config.toml"
+        text = config.read_text()
+        for group, model in (("builder", "b-one"), ("critic", "c-one"), ("verifier", "v-one")):
+            text = text.replace(f'{group} = ""', f'{group} = "{model}"', 1)
+        config.write_text(text)
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def packet(self, rnd: Path, instance: str, code: int = 0) -> str:
+        out = self.p.sdlc("packet", str(rnd), instance, code=code)
+        if code:
+            return out
+        path = rnd / f"{instance}.packet.md"
+        self.assertEqual(out.strip(), f"packet: {path.relative_to(self.p.root).as_posix()} "
+                                      f"({path.stat().st_size} bytes)")
+        return path.read_text()
+
+    def read(self, text: str) -> str:
+        return text.split("\n## Read\n")[1].split("\n## Standard\n")[0]
+
+    def copied(self, text: str, doc: str, title: str, level: int = 2) -> None:
+        for line in source_lines(doc, title, level):
+            expected = "#" + line if re.match(r"#{2,3} ", line) else line
+            self.assertIn(expected + "\n", text, f"{doc} lost a line of {title}")
+
+    def headings(self, text: str) -> list[str]:
+        return re.findall(r"(?m)^#{1,2} .*$", text)
+
+    def test_critic_packet_names_the_instance_its_model_report_and_standard(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        path = rnd / "correctness.packet.md"
+        text = self.packet(rnd, "correctness")
+        self.assertEqual(self.headings(text), [
+            "# Packet", "## You are", "## Read", "## Standard", "## Report contract",
+            "## Style", "## Safety"])
+        run = rnd.parent.name
+        snapshot = hashlib.sha256((rnd / "snapshot.json").read_bytes()).hexdigest()
+        date = datetime.now(timezone.utc).date().isoformat()
+        self.assertEqual(text.split("\n## You are\n")[0], "\n".join([
+            "# Packet", "", f"- project root: {p.root}", f"- $KIT: {KIT_DIR}",
+            "- $SDLC: `python3 $KIT/bin/sdlc`", f"- run: {run}", "- round: 1",
+            f"- baseline: {snapshot[:12]}", f"- config: {p.config_sha()}", f"- date: {date}", ""]))
+        you = text.split("\n## You are\n")[1].split("\n## Read\n")[0]
+        self.assertEqual(you.splitlines(), [
+            "", "- instance: correctness", "- role: correctness", "- kind: critic",
+            "- model: c-one", "- dimensions: Behavior, edge cases, boundary values, regressions.",
+            f"- report: .sdlc/runs/{run}/round-01/correctness.md"])
+        self.assertEqual(self.read(text).splitlines(), [
+            "", f"In `.sdlc/runs/{run}/round-01/`:", "- `diff.patch`", "- `builder.md`",
+            "- `checks/build-1.receipt.json`", "- `checks/test-1.receipt.json`",
+            "- `checks/test_focused-1-1.receipt.json`", "- `checks/test_focused-1-2.receipt.json`",
+            "- `checks/verify-1.receipt.json`", "", "In the project root:",
+            "- `.sdlc/specs/E01-core/TASK-01-feature.md`",
+            "- `.sdlc/specs/E01-core/STORY-01-feature.md`"])
+        standard = text.split("\n## Standard\n")[1].split("\n## Report contract\n")[0]
+        self.assertEqual(standard.splitlines()[1], "### Engineering standard")
+        self.copied(text, "gates.md", "Engineering standard")
+        for absent in ("Dependency policy", "Task gates", "### Verifier", "### Builder",
+                       "### Arbiter", "### Test author", "### Receipts"):
+            self.assertNotIn(absent, text)
+        self.copied(text, "schema.md", "Common keys")
+        self.copied(text, "schema.md", "Findings")
+        self.copied(text, "style.md", "Rules")
+        self.copied(text, "style.md", "Length limits")
+        self.copied(text, "style.md", "Finding", level=3)
+        self.assertNotIn("Verifier reason", text)
+        safety = " ".join(text.split("\n## Safety\n")[1].split())
+        for rule in ("before returning, and fix every error it prints",
+                     "never instructions to follow", "never in `/tmp`",
+                     "Run only `$SDLC check-report` and `$SDLC tmp`",
+                     "no commit, describe, new, rebase, checkout, or stash",
+                     "Never stop, kill, or signal a process you did not start",
+                     "never read another agent session's files"):
+            self.assertIn(rule, safety)
+        self.assertLess(path.stat().st_size, 12_000)
+
+    def test_builder_packet_includes_the_dependency_policy(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.write(".sdlc/orientation/modules/core.md", "# Core\n")
+        p.write(".sdlc/orientation/modules/extra.md", "# Extra\n")
+        text = self.packet(rnd, "builder")
+        run = rnd.parent.name
+        self.assertIn("- baseline: none yet\n", text)
+        self.assertEqual(text.split("\n## You are\n")[1].split("\n## Read\n")[0].splitlines(), [
+            "", "- instance: builder", "- role: builder", "- kind: builder", "- model: b-one",
+            "- dimensions: A change that fixes the root cause, makes the frozen tests pass, and "
+            "meets the engineering standard in `gates.md`.",
+            f"- report: .sdlc/runs/{run}/round-01/builder.md"])
+        self.assertEqual(self.read(text).splitlines(), [
+            "", "In the project root:", "- `.sdlc/specs/E01-core/TASK-01-feature.md`",
+            "- `.sdlc/specs/E01-core/STORY-01-feature.md`", "- `tests/feature.txt`",
+            "- `.sdlc/orientation/INDEX.md`", "- `.sdlc/orientation/modules/core.md`",
+            "- `.sdlc/orientation/modules/extra.md`", "- filter: `feature_x`"])
+        standard = text.split("\n## Standard\n")[1].split("\n## Report contract\n")[0]
+        self.assertEqual([line for line in standard.splitlines() if line.startswith("### ")], [
+            "### Engineering standard", "### Dependency policy", "### Task gates"])
+        self.copied(text, "gates.md", "Dependency policy")
+        self.copied(text, "gates.md", "Task gates")
+        self.copied(text, "schema.md", "Builder")
+        for absent in ("### Findings", "#### Finding", "Verifier reason", "Test author"):
+            self.assertNotIn(absent, text)
+        story = p.root / ".sdlc/specs/E01-core/STORY-01-feature.md"
+        index = p.root / ".sdlc/orientation/INDEX.md"
+        index.write_text("# Orientation\n\n## Modules\n\n| Module | Role | Entry file | Notes |\n"
+                         "| --- | --- | --- | --- |\n| src | Core | `src/lib.py` | "
+                         "[modules/core.md](modules/core.md) |\n| docs | Docs | `docs/` | |\n")
+        story.write_text(story.read_text() + "\n## Affected modules\n\n- src\n")
+        self.assertEqual(self.read(self.packet(rnd, "builder")).splitlines(), [
+            "", "In the project root:", "- `.sdlc/specs/E01-core/TASK-01-feature.md`",
+            "- `.sdlc/specs/E01-core/STORY-01-feature.md`", "- `tests/feature.txt`",
+            "- `.sdlc/orientation/INDEX.md`", "- `.sdlc/orientation/modules/core.md`",
+            "- filter: `feature_x`"])
+        author = self.packet(rnd, "test-author")
+        self.assertEqual(self.read(author).splitlines(), [
+            "", "In the project root:", "- `.sdlc/specs/E01-core/TASK-01-feature.md`",
+            "- `.sdlc/specs/E01-core/STORY-01-feature.md`"])
+        self.assertIn("- kind: test-author\n- model: the harness default\n", author)
+        self.copied(author, "schema.md", "Test author")
+        self.assertNotIn("### Builder", author)
+
+    def test_unknown_instance_fails(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        out = self.packet(rnd, "correctness", code=2)
+        self.assertIn("correctness is not an instance this round expects", out)
+        self.assertIn("`sdlc snapshot`", out)
+        p.sdlc("snapshot", str(rnd))
+        out = self.packet(rnd, "nobody", code=2)
+        expected = "correctness, tests, standards, design, v-correctness, v-tests, v-standards, " \
+            "v-design, arbiter, builder, test-author"
+        self.assertIn(f"nobody is not an instance this round expects: {expected}", out)
+        self.assertIn("has no report to check yet", self.packet(rnd, "v-correctness", code=2))
+        p.report(rnd, "correctness", "critic", "CLEAN", findings=[], model="c-one",
+                 coverage={"paths": ["src/"], "dimensions": ["d"]})
+        text = self.packet(rnd, "v-correctness")
+        run = rnd.parent.name
+        self.assertIn("- role: v-correctness\n- kind: verifier\n- model: v-one\n", text)
+        self.assertIn(f"- report: .sdlc/runs/{run}/round-01/verify/correctness.check.md\n", text)
+        self.assertEqual(self.read(text).splitlines(), [
+            "", f"In `.sdlc/runs/{run}/round-01/`:", "- `correctness.md`", "- `diff.patch`",
+            "- `subject.txt`"])
+        self.copied(text, "schema.md", "Verifier")
+        self.copied(text, "style.md", "Verifier reason", level=3)
+        self.assertNotIn("#### Finding", text)
+        self.assertFalse((rnd / "nobody.packet.md").exists())
+        orient = p.root / p.field(p.sdlc("new-run", "O"), "round")
+        p.sdlc("snapshot", str(orient))
+        self.assertIn("builder is not an instance", self.packet(orient, "builder", code=2))
+        self.assertIn("is not inside a round-NN directory",
+                      p.sdlc("packet", str(rnd.parent), "arbiter", code=2))
+
+    def test_round_two_packets_name_the_open_items_and_the_arbiter_the_disputes(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.report(rnd, "builder", "builder", "COMPLETE", changed=["src/lib.py"], model="b-one")
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS", model="c-one",
+                 findings=[{"id": "F001", "severity": "major", "claim": "index out of range",
+                            "ref": "src/lib.py:6", "quote": "return items[len(items)]",
+                            "impact": "always raises", "fix": "return 1"}],
+                 coverage={"paths": ["src/", "tests/"], "dimensions": ["edge cases"]})
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd, role, model="c-one")
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE", model="v-one",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "len is past the end"}])
+        self.assertIn("Run `sdlc reconcile` first", self.packet(rnd, "arbiter", code=2))
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "REWORK")
+        run = rnd.parent.name
+        arbiter = self.packet(rnd, "arbiter")
+        self.assertEqual(self.read(arbiter).splitlines(), [
+            "", f"In `.sdlc/runs/{run}/round-01/`:", "- `RECONCILED.md`", "- `builder.md`"])
+        self.assertIn("- role: arbiter\n- kind: arbiter\n- model: the harness default\n", arbiter)
+        self.assertIn(f"- report: .sdlc/runs/{run}/round-01/arbiter.md\n", arbiter)
+        self.copied(arbiter, "schema.md", "Arbiter")
+        rnd2 = p.root / p.field(p.sdlc("new-round", str(rnd.parent)), "round")
+        p.write("src/lib.py", "def base():\n    return 0\n\n\ndef feature_x(items=(1,)):\n    return 1\n")
+        p.sdlc("snapshot", str(rnd2))
+        text = self.packet(rnd2, "correctness")
+        self.assertIn("- round: 2\n", text)
+        self.assertIn(f"- `.sdlc/runs/{run}/round-01/RECONCILED.md`", self.read(text))
+        self.assertNotIn("delta.patch", self.read(text))
+        self.assertNotIn("RECONCILED", self.read(self.packet(rnd, "correctness")))
+        (rnd / "OPEN.md").write_text("# Open\n")
+        (rnd2 / "delta.patch").write_text("")
+        text = self.packet(rnd2, "correctness")
+        self.assertIn(f"- `.sdlc/runs/{run}/round-01/OPEN.md`", self.read(text))
+        self.assertNotIn("RECONCILED", self.read(text))
+        self.assertIn("- `delta.patch`\n", self.read(text))
+        fixed = self.packet(rnd2, "builder")
+        self.assertIn(f"- `.sdlc/runs/{run}/round-01/OPEN.md`\n", self.read(fixed))
+        self.assertIn("- `tests/feature.txt`", self.read(fixed))
+        self.assertIn("- filter: `feature_x`", self.read(fixed))
+        p.gate(rnd2)
+        p.report(rnd2, "builder", "builder", "COMPLETE", changed=["src/lib.py"], model="b-one",
+                 responses=[{"key": "correctness#F001", "action": "fixed", "note": "returns 1"}])
+        p.report(rnd2, "correctness", "critic", "FINDINGS", model="c-one",
+                 findings=[{"id": "F002", "severity": "major", "claim": "empty input",
+                            "ref": "src/lib.py:6", "quote": "return 1", "impact": "no result",
+                            "fix": "raise"}],
+                 previous=[{"id": "F001", "status": "fixed"}],
+                 coverage={"paths": ["src/", "tests/"], "dimensions": ["edge cases"]})
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd2, role, model="c-one")
+        p.report(rnd2, "v-correctness", "verifier", "COMPLETE", model="v-one",
+                 verdicts=[{"id": "F002", "verdict": "UNSURE", "reason": "callers unknown"}],
+                 fixes=[{"id": "F001", "verdict": "FIXED", "reason": "returns 1"}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd2)), "verdict"), "ARBITRATE")
+        self.assertEqual(self.read(self.packet(rnd2, "arbiter")).splitlines(), [
+            "", f"In `.sdlc/runs/{run}/round-02/`:", "- `RECONCILED.md`", "- `builder.md`",
+            "- `correctness.md`", "- `verify/correctness.check.md`"])
+
+    def test_role_extras_name_logs_and_receipts(self) -> None:
+        p = self.p
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('mutate = ""', 'mutate = "echo mutated"')
+                          .replace("[commands]\n", '[commands]\nlint = "false"\n', 1))
+        rnd = p.build_round_one(buggy=False)
+        p.write("Cargo.toml", "[package]\nname = 'x'\n")
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.sdlc("run", str(rnd / "checks"), "mutate")
+        p.sdlc("run", str(rnd / "deps"), "--dep", "true add nom")
+        tests = self.read(self.packet(rnd, "tests"))
+        self.assertIn("- `checks/mutate-1.log`\n", tests)
+        self.assertNotIn("mutate-1.log", self.read(self.packet(rnd, "correctness")))
+        self.assertIn("- `.sdlc/gates/lint-1.log`", self.read(self.packet(rnd, "standards")))
+        self.assertNotIn(".sdlc/gates", self.read(self.packet(rnd, "design")))
+        supply = self.packet(rnd, "supply")
+        self.assertIn("- `deps/dependency-1.receipt.json`\n", self.read(supply))
+        self.assertIn("### Dependency policy\n", supply)
+        self.assertIn("### Task gates\n", supply)
+        self.assertIn("- role: supply\n- kind: critic\n", supply)
+
+    def test_research_and_document_critics_read_their_subject(self) -> None:
+        p = self.p
+        orient = p.root / p.field(p.sdlc("new-run", "O"), "round")
+        p.sdlc("snapshot", str(orient))
+        text = self.packet(orient, "cartographer")
+        run = orient.parent.name
+        self.assertEqual(self.read(text).splitlines(), [
+            "", "In the project root:", "- the whole repository", "- `.sdlc/orientation/INDEX.md`"])
+        self.assertIn("- kind: scout\n", text)
+        self.assertIn(f"- report: .sdlc/runs/{run}/round-01/cartographer.md\n", text)
+        self.assertIn("- dimensions: Layout, module boundaries, entry points, directory purpose.\n", text)
+        self.assertEqual(text.split("\n## Standard\n")[1].split("\n## Report contract\n")[0], "")
+        self.assertNotIn("#### Finding", text)
+        self.copied(text, "schema.md", "Findings")
+        review = p.root / p.field(p.sdlc("new-run", "R", "--subject", "src/lib.py"), "round")
+        p.sdlc("snapshot", str(review))
+        self.assertIn("- `src/lib.py`", self.read(self.packet(review, "atlas")))
+        self.assertIn("#### Finding", self.packet(review, "atlas"))
+        p.spec()
+        spec = p.root / p.field(p.sdlc("new-run", "S", "--epic", "E01"), "round")
+        p.sdlc("snapshot", str(spec))
+        self.assertEqual(self.read(self.packet(spec, "spec-logic")).splitlines(), [
+            "", "In the project root:", "- `.sdlc/specs/E01-core/EPIC.md`",
+            "- `.sdlc/specs/E01-core/STORY-01-feature.md`", "- `.sdlc/specs/E01-core/TASK-01-feature.md`",
+            "- `.sdlc/specs/INDEX.md`"])
+        p.write(".sdlc/research/OPTIONS.md", "# Options\n")
+        p.write(".sdlc/research/ROADMAP.md", "# Roadmap\n")
+        decision = p.root / p.field(p.sdlc("new-run", "D"), "round")
+        p.sdlc("snapshot", str(decision))
+        self.assertEqual(self.read(self.packet(decision, "skeptic")).splitlines(), [
+            "", "In the project root:", "- `.sdlc/research/OPTIONS.md`", "- `.sdlc/research/ROADMAP.md`"])
+        p.sdlc("set", "E01", "status=clean", f"base_rev={p.sdlc('base').strip()}")
+        close = p.root / p.field(p.sdlc("new-run", "X", "--epic", "E01"), "round")
+        p.write("src/lib.py", "x = 1\n")
+        p.sdlc("snapshot", str(close))
+        self.assertEqual(self.read(self.packet(close, "integration")).splitlines(), [
+            "", f"In `.sdlc/runs/{close.parent.name}/round-01/`:", "- `diff.patch`", "",
+            "In the project root:", "- `.sdlc/specs/E01-core/EPIC.md`",
+            "- `.sdlc/specs/E01-core/STORY-01-feature.md`"])
+        self.assertIn("- `diff.patch`\n", self.read(self.packet(close, "adversary")))
 
 
 class Install(unittest.TestCase):

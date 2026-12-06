@@ -30,11 +30,14 @@ Skip this step when the epic status is already `closing`.
 2. Run every gate key into `<round>/checks`, and `e2e`, `bench`, and `size`
    when they are set. Reconcile requires a receipt for each one.
 3. Spawn every instance in `roles.txt` at once, with its assigned model.
-   Each packet has the epic, all its stories with their acceptance
-   criteria, `diff.patch`, and the receipts. When no other epic remains open, add the global acceptance
-   criteria from `INDEX.md`. `integration` must find evidence for every
+   For each, run `$SDLC packet <round> <instance>`, then give it a prompt of
+   one line that names the packet path and says to do what it says. When no
+   other epic remains open, also name the global acceptance criteria in
+   `INDEX.md` in each prompt. `integration` must find evidence for every
    criterion. `adversary` hunts for cross-task breakage.
-4. Spawn verifiers, run `$SDLC reconcile <round>`, and follow `loop.md`.
+4. Spawn a verifier for each instance on its assigned verifier model, with
+   `$SDLC packet <round> v-<instance>` and the same one-line prompt. Run
+   `$SDLC reconcile <round>`, and follow `loop.md`.
 
 ## 3. Act on the verdict
 

@@ -35,8 +35,11 @@ map the top-level structure and the area the decision touches.
 
 1. Run `$SDLC new-run E` with `--subject <paths>` when only part of the tree
    matters, then `$SDLC snapshot <round>`.
-2. Spawn every explorer instance in `roles.txt`: `surveyor`, `prior-art`,
-   `demand`, `valuer`, `skeptic`. Findings cite `path:line`, or a URL for
+2. For every explorer instance in `roles.txt`, run
+   `$SDLC packet <round> <instance>`, then spawn it on its assigned model with
+   a prompt of one line that names the packet path and says to do what it
+   says. The explorers are `surveyor`, `prior-art`, `demand`, `valuer`, and
+   `skeptic`. Findings cite `path:line`, or a URL for
    outside facts such as an earlier rewrite attempt, an upstream plan, or a
    user's request in the issue tracker. Numbers come
    from commands the explorer ran, quoted with their output.

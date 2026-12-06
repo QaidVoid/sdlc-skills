@@ -25,8 +25,10 @@ together, citing those maps and the code.
 
 ## 2. Scout in parallel
 
-Spawn one scout per instance in `roles.txt` at once, with its assigned
-model. Each writes `<round>/<instance>.md` with kind `scout`. Every structural claim is
+For each instance in `roles.txt`, run `$SDLC packet <round> <instance>`, then
+spawn it on its assigned model with a prompt of one line that names the packet
+path and says to do what it says. Spawn the scouts at once. Each writes
+`<round>/<instance>.md` with kind `scout`. Every structural claim is
 a finding with severity `info`, a `ref`, and a verbatim `quote`.
 
 - `cartographer`: entry points, modules, boundaries, directory purpose.
@@ -39,7 +41,8 @@ a finding with severity `info`, a `ref`, and a verbatim `quote`.
 
 ## 3. Verify and reconcile
 
-Spawn one verifier per scout report on its assigned verifier model. Then run
+For each scout report, run `$SDLC packet <round> v-<instance>` and spawn its
+verifier on its assigned verifier model with the same one-line prompt. Then run
 `$SDLC reconcile <round>` and follow the verdict table in `loop.md`. A
 research loop never reworks. It ends COMPLETE once every claim is confirmed,
 refuted, or ruled on by the arbiter.

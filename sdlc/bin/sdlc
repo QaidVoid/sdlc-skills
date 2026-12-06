@@ -2898,16 +2898,21 @@ def expected_spawn(rnd: Round, instance: str) -> dict | None:
     return None
 
 
+def unknown_instance(rnd: Round, instance: str) -> Fail:
+    """Build the error for an instance a round cannot spawn."""
+    expected = [*rnd.roles, *(f"v-{r}" for r in rnd.roles), "arbiter"]
+    if rnd.kind == "T":
+        expected += ["builder", "test-author"]
+    hint = "" if rnd.roles else ". The round has no roles.txt yet: run `sdlc snapshot` first"
+    return Fail(f"{instance} is not an instance this round expects: "
+                f"{', '.join(expected)}{hint}")
+
+
 def record_usage(rnd: Round, instance: str, counts: list[int]) -> None:
     """Append one spawn's token counts to the round's usage ledger."""
     spawn = expected_spawn(rnd, instance)
     if spawn is None:
-        expected = [*rnd.roles, *(f"v-{r}" for r in rnd.roles), "arbiter"]
-        if rnd.kind == "T":
-            expected += ["builder", "test-author"]
-        hint = "" if rnd.roles else ". The round has no roles.txt yet: run `sdlc snapshot` first"
-        raise Fail(f"{instance} is not an instance this round expects: "
-                   f"{', '.join(expected)}{hint}")
+        raise unknown_instance(rnd, instance)
     path = rnd.dir / "usage.json"
     entries = read_usage(path) if path.is_file() else []
     entry = {"instance": instance, **spawn, "in": counts[0], "out": counts[1],
@@ -2972,6 +2977,296 @@ def cmd_usage(args: argparse.Namespace) -> int:
         kind = load_run(path.parent.parent)["kind"]
         labelled += [(f"kind {kind}: role {e['role']}", e) for e in read_usage(path)]
     print_usage(dict(sorted(usage_totals(labelled).items())))
+    return 0
+
+
+WHOLE_REPOSITORY = "the whole repository"
+CONTRACT_SECTIONS = {"scout": "Findings", "researcher": "Findings", "critic": "Findings",
+                     "verifier": "Verifier", "arbiter": "Arbiter", "builder": "Builder",
+                     "test-author": "Test author"}
+STYLE_EXAMPLES = {"critic": "Finding", "researcher": "Finding", "verifier": "Verifier reason"}
+
+
+def kit_section(doc: str, title: str) -> str:
+    """Return a section of a kit reference with its subsections, headings lowered one level."""
+    out: list[str] = []
+    fence, level = "", 0
+    for line in (KIT / doc).read_text(encoding="utf-8").splitlines():
+        heading = re.match(r"(#+) (.*)", line) if not fence else None
+        if line.startswith("```"):
+            fence = "" if fence else line
+        elif heading and level and len(heading[1]) <= level:
+            break
+        elif heading and not level and heading[2].strip() == title:
+            level = len(heading[1])
+        if level:
+            out.append("#" + line if heading and len(heading[1]) < 6 else line)
+    if not level:
+        raise Fail(f"{KIT / doc} has no section {title}")
+    return "\n".join(out).rstrip() + "\n"
+
+
+def role_dimensions(role: str) -> str:
+    """Return the dimensions cell of a role's row in roles.md, or an empty string."""
+    text = (KIT / "references" / "roles.md").read_text(encoding="utf-8")
+    for name, cell in re.findall(r"^\|\s*`([a-z][a-z0-9-]*)`\s*\|\s*(.*)\|", text, re.MULTILINE):
+        if name == role:
+            return cell.strip()
+    return ""
+
+
+def packet_rules() -> list[str]:
+    """Return each bullet of the Packet section in roles.md, wrapped lines included."""
+    text = (KIT / "references" / "roles.md").read_text(encoding="utf-8")
+    body = re.search(r"^## Packet\s*$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    rules: list[str] = []
+    listing = False
+    for line in (body.group(1) if body else "").splitlines():
+        if not line.strip():
+            listing = False
+        elif line.startswith("- "):
+            rules.append(line)
+            listing = True
+        elif listing:
+            rules[-1] += "\n" + line
+    return rules
+
+
+def orientation_paths(root: Path) -> list[str]:
+    """List the orientation maps under .sdlc/: this project's and each repository's in a workspace."""
+    own = root / STATE / "orientation"
+    maps = [path for path in (own, *root.glob(f"*/{STATE}/orientation")) if path.is_dir()]
+    return sorted(relpath(root, path) for folder in maps for path in folder.rglob("*")
+                  if path.is_file())
+
+
+def earlier_file(rnd: Round, name: str) -> Path | None:
+    """Return a file of this round or of the latest earlier round of the run that holds it."""
+    for number in range(rnd.number, 0, -1):
+        path = rnd.run_dir / f"round-{number:02d}" / name
+        if path.is_file():
+            return path
+    return None
+
+
+def open_items(rnd: Round) -> Path | None:
+    """Return the previous round's open items: OPEN.md, or RECONCILED.md while only that exists."""
+    if rnd.number < 2:
+        return None
+    previous = rnd.run_dir / f"round-{rnd.number - 1:02d}"
+    return next((previous / name for name in ("OPEN.md", "RECONCILED.md")
+                 if (previous / name).is_file()), None)
+
+
+def task_story(root: Path, task: Path) -> Path | None:
+    """Return the story file a task's `story` id names, beside the task."""
+    wanted = read_frontmatter(task).get("story")
+    for path in sorted(task.parent.glob("STORY-*.md")):
+        try:
+            if read_frontmatter(path).get("id") == wanted:
+                return path
+        except Fail:
+            continue
+    return None
+
+
+def module_files(root: Path, stories: list[Path]) -> list[Path]:
+    """Return the module files of the orientation modules the stories name, or all of them."""
+    orientation = root / STATE / "orientation"
+    index = orientation / "INDEX.md"
+    touched = [module for story in stories
+               for module in md_items(story.read_text(encoding="utf-8"), "Affected modules")]
+    linked = []
+    rows = index.read_text(encoding="utf-8").splitlines() if touched and index.is_file() else []
+    for row in rows:
+        cells = [cell.strip() for cell in row.split("|")]
+        if len(cells) > 3 and in_scope(cells[1], touched):
+            linked += [orientation / link for link in re.findall(r"\((modules/[^)]+\.md)\)", row)]
+    found = sorted(path for path in linked if path.is_file())
+    return found or sorted((orientation / "modules").glob("*.md"))
+
+
+def relpaths(root: Path, paths: list[Path | None]) -> list[str]:
+    """Return the project-relative names of the paths that are files."""
+    return [relpath(root, path) for path in paths if path is not None and path.is_file()]
+
+
+def round_names(rnd: Round, names: list[str]) -> list[str]:
+    """Return the names among `names` that are files of the round."""
+    return [name for name in names if (rnd.dir / name).is_file()]
+
+
+def round_glob(rnd: Round, pattern: str) -> list[str]:
+    """Return the sorted round-relative names of the round files below a glob."""
+    return sorted(f"{relpath(rnd.dir, path)}" for path in rnd.dir.glob(pattern))
+
+
+def critic_reads(rnd: Round, role: str) -> tuple[list[str], list[str]]:
+    """Return what a critic reads: the files of its round and the files of the project."""
+    root = rnd.root
+    task = root / rnd.run["task"] if rnd.run.get("task") else None
+    epic = root / rnd.run["epic"] if rnd.run.get("epic") else None
+    around: list[str] = []
+    project: list[str] = []
+    if rnd.kind == "S":
+        project += spec_subject(root, epic)
+    elif rnd.kind == "D":
+        project += dossier_subject(root)
+    else:
+        later = ["delta.patch"] if rnd.number >= 2 else []
+        around = round_names(rnd, ["diff.patch", "builder.md", *later])
+        around += round_glob(rnd, "checks/*.receipt.json")
+        project += relpaths(root, [task, task_story(root, task) if task else None, epic])
+        project += relpaths(root, sorted(epic.parent.glob("STORY-*.md")) if epic else [])
+    project += relpaths(root, [open_items(rnd)])
+    if role == "tests":
+        around += round_glob(rnd, "checks/mutate-[0-9]*.log")
+    elif role == "standards":
+        project += [relpath(root, path) for key in sorted(advisory_keys(root))
+                    for path in sorted((root / STATE / "gates").glob(f"{key}-[0-9]*.log"))]
+    elif role == "supply":
+        around += round_glob(rnd, "deps/*.receipt.json")
+    return around, project
+
+
+def builder_reads(rnd: Round) -> tuple[list[str], list[str], list[str]]:
+    """Return what the builder reads: the task, its story and tests, the orientation, open items."""
+    root = rnd.root
+    task = root / rnd.run["task"] if rnd.run.get("task") else None
+    story = task_story(root, task) if task else None
+    author = earlier_file(rnd, "test-author.md")
+    project = relpaths(root, [task, story])
+    extra: list[str] = []
+    if author is None:
+        project += md_items(task.read_text(encoding="utf-8"), "Tests in scope") if task else []
+    else:
+        data = read_frontmatter(author)
+        project += [str(t) for t in data.get("tests") or []]
+        if data.get("filter"):
+            extra.append(f"- filter: `{data['filter']}`")
+    project += relpaths(root, [root / STATE / "orientation" / "INDEX.md"])
+    project += relpaths(root, module_files(root, [story] if story else []))
+    project += relpaths(root, [open_items(rnd)])
+    return [], project, extra
+
+
+def arbiter_reads(rnd: Round) -> list[str]:
+    """Return what the arbiter reads: the reconciliation, the builder report, each disputed one."""
+    if not (rnd.dir / "RECONCILED.md").is_file():
+        raise Fail(f"{rnd.label(rnd.dir)} has no RECONCILED.md. Run `sdlc reconcile` first")
+    pending = read_frontmatter(rnd.dir / "RECONCILED.md").get("pending_arbiter") or []
+    names = ["RECONCILED.md", "builder.md"]
+    for item in pending if isinstance(pending, list) else []:
+        key = str(item.get("key", "") if isinstance(item, dict) else item)
+        owner = key.split("#", 1)[0]
+        names += ["builder.md"] if owner == "test" else [f"{owner}.md", f"verify/{owner}.check.md"]
+    return round_names(rnd, names)
+
+
+def packet_reads(rnd: Round, kind: str, role: str,
+                 instance: str) -> tuple[list[str], list[str], list[str]]:
+    """Return what a child reads: files of its round, files of the project, and other inputs."""
+    root = rnd.root
+    task = root / rnd.run["task"] if rnd.run.get("task") else None
+    if kind in ("scout", "researcher"):
+        project = rnd.subject or [WHOLE_REPOSITORY]
+        if rnd.kind == "O":
+            project += orientation_paths(root)
+        return [], project, []
+    if kind == "critic":
+        around, project = critic_reads(rnd, role)
+        return around, project, []
+    if kind == "builder":
+        return builder_reads(rnd)
+    if kind == "arbiter":
+        return arbiter_reads(rnd), [], []
+    if kind == "verifier":
+        return round_names(rnd, [f"{instance[2:]}.md", "diff.patch", "subject.txt"]), [], []
+    return [], relpaths(root, [task, task_story(root, task) if task else None]), []
+
+
+def packet_head(rnd: Round) -> list[str]:
+    """Return the header lines every packet opens with."""
+    baseline = rnd.baseline[:12] if rnd.baseline else "none yet"
+    return ["# Packet", "", f"- project root: {rnd.root}", f"- $KIT: {KIT}",
+            "- $SDLC: `python3 $KIT/bin/sdlc`", f"- run: {rnd.run['id']}", f"- round: {rnd.number}",
+            f"- baseline: {baseline}", f"- config: {rnd.config_sha}", f"- date: {now()[:10]}"]
+
+
+def packet_you(rnd: Round, instance: str, info: dict) -> list[str]:
+    """Return the lines that say who a child is, its model, and the report it owns."""
+    kind, role = info["kind"], info["role"]
+    target, report = role, rnd.dir / f"{instance}.md"
+    if kind == "verifier":
+        target = (rnd.instance(instance[2:]) or {}).get("role", instance[2:])
+        report = rnd.dir / "verify" / f"{instance[2:]}.check.md"
+    lines = [f"- instance: {instance}", f"- role: {role}", f"- kind: {kind}",
+             f"- model: {info['model'] or 'the harness default'}"]
+    if dimensions := role_dimensions(target):
+        lines.append(f"- dimensions: {dimensions}")
+    return lines + [f"- report: {relpath(rnd.root, report)}"]
+
+
+def packet_read(rnd: Round, around: list[str], project: list[str], extra: list[str]) -> list[str]:
+    """Return the lines of the Read section: the files of the round, then those of the project."""
+    def bullets(names: list[str]) -> list[str]:
+        return [f"- {name}" if name == WHOLE_REPOSITORY else f"- `{name}`" for name in names]
+
+    groups = [(f"In `{relpath(rnd.root, rnd.dir)}/`:", bullets(around)),
+              ("In the project root:", bullets(project) + extra)]
+    lines = ["## Read", ""]
+    for lead, items in groups:
+        if items:
+            lines += [lead, *items, ""]
+    return lines
+
+
+def packet_standard(rnd: Round, kind: str, role: str) -> list[tuple[str, str]]:
+    """Return the kit sections that state the standard a child is held to."""
+    gates = "references/gates.md"
+    standard = [(gates, "Engineering standard")] if rnd.kind in ("T", "X", "R") else []
+    if kind == "builder" or role == "supply":
+        standard += [(gates, "Dependency policy"), (gates, "Task gates")]
+    return standard
+
+
+def packet_text(rnd: Round, instance: str, info: dict) -> str:
+    """Render the packet of one instance: identity, inputs, standard, contract, style, safety."""
+    kind, role = info["kind"], info["role"]
+    around, project, extra = packet_reads(rnd, kind, role, instance)
+    blocks = ["\n".join(lines).rstrip() for lines in (
+        packet_head(rnd), ["## You are", "", *packet_you(rnd, instance, info)],
+        packet_read(rnd, around, project, extra))]
+    schema, style = "references/schema.md", "references/style.md"
+    writing = [(style, "Rules"), (style, "Length limits")]
+    if kind in STYLE_EXAMPLES:
+        writing.append((style, STYLE_EXAMPLES[kind]))
+    for title, sections in (("## Standard", packet_standard(rnd, kind, role)),
+                            ("## Report contract", [(schema, "Common keys"),
+                                                    (schema, CONTRACT_SECTIONS[kind])]),
+                            ("## Style", writing)):
+        copied = [kit_section(doc, name).rstrip("\n") for doc, name in sections]
+        blocks.append(f"{title}\n\n" + "\n\n".join(copied) if copied else title)
+    blocks.append("\n".join(["## Safety", "", *packet_rules()]))
+    return "\n\n".join(blocks) + "\n"
+
+
+def cmd_packet(args: argparse.Namespace) -> int:
+    """Write the packet of one child of a round, holding all it needs to do its work."""
+    root = find_root(args.root)
+    rnd = Round(root, find_round_dir(Path(args.round)))
+    instance = args.instance
+    if instance.startswith("v-") and instance[2:] in rnd.roles and not (
+            rnd.dir / f"{instance[2:]}.md").is_file():
+        raise Fail(f"{instance} has no report to check yet: "
+                   f"{rnd.label(rnd.dir / f'{instance[2:]}.md')} is missing")
+    info = expected_spawn(rnd, instance)
+    if info is None:
+        raise unknown_instance(rnd, instance)
+    data = packet_text(rnd, instance, info).encode("utf-8")
+    path = rnd.dir / f"{instance}.packet.md"
+    path.write_bytes(data)
+    print(f"packet: {relpath(root, path)} ({len(data)} bytes)")
     return 0
 
 
@@ -3244,7 +3539,8 @@ def cmd_record_commit(args: argparse.Namespace) -> int:
         r = json.loads(path.read_text(encoding="utf-8"))
         lines.append(f"| {r['key']} | `{r['command']}` | {r['exit_code']} | {r['log']} |")
     lines += ["", "## Reports", ""]
-    lines += [f"- {relpath(root, p)}" for p in sorted(rnd.run_dir.glob("round-*/**/*.md"))]
+    lines += [f"- {relpath(root, p)}" for p in sorted(rnd.run_dir.glob("round-*/**/*.md"))
+              if not p.name.endswith(".packet.md")]
     write_frontmatter(report, meta, "\n".join(lines) + "\n")
     print(f"committed: {rev}\nwritten: {relpath(root, report)}")
     return 0
@@ -3813,6 +4109,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--in", dest="n_in", help="input tokens of the spawn")
     p.add_argument("--out", dest="n_out", help="output tokens of the spawn")
     p.add_argument("--cache-read", dest="n_cache_read", help="input tokens read from the cache")
+    p = add("packet", cmd_packet, "write the packet of one child of a round")
+    p.add_argument("round", help="round directory")
+    p.add_argument("instance",
+                   help="a name from roles.txt, v-<instance>, builder, test-author, or arbiter")
     p = add("new-cycle", cmd_new_cycle, "archive finished work and start the next piece")
     p.add_argument("--mode", required=True, help=f"one of {', '.join(MODES)}")
     p.add_argument("--force", action="store_true", help="archive unfinished tasks too")

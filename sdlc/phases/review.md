@@ -43,8 +43,11 @@ also asks for fixes.
 
 ## 2. Research in parallel
 
-Spawn one researcher per instance in `roles.txt` at once, with its assigned
-model. Each writes `<round>/<instance>.md` with kind `researcher` and reads
+For each instance in `roles.txt`, run `$SDLC packet <round> <instance>`, then
+spawn it on its assigned model with a prompt of one line that names the packet
+path and says to do what it says. Spawn the researchers at once. At a
+workspace root, also name each repository's `.sdlc/review/` in the prompts.
+Each writes `<round>/<instance>.md` with kind `researcher` and reads
 the actual code: small targets top to bottom, large targets by the
 orientation's module map with every important file read in full. A claim
 without `ref` and a verbatim `quote` is removed, not softened. Use the
@@ -52,9 +55,10 @@ severity table in `schema.md` exactly.
 
 ## 3. Verify and reconcile
 
-Spawn one verifier per report with a non-nit finding, on its assigned
-verifier model. Run `$SDLC reconcile <round>` and follow `loop.md` until the
-verdict is COMPLETE.
+For each report with a non-nit finding, run `$SDLC packet <round> v-<instance>`
+and spawn its verifier on its assigned verifier model with the same one-line
+prompt. Run `$SDLC reconcile <round>` and follow `loop.md` until the verdict
+is COMPLETE.
 
 ## 4. Write the review
 

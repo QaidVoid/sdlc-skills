@@ -16,7 +16,7 @@ work with open findings.
    - A bad subject: rewrite the task's `Commit subject`, then check again.
    - Anything that changes code: run `$SDLC set <task> status=implementing`
      and `$SDLC new-round --reopen <run>`, then continue `sdlc-task` at
-     step 3.2 with a fresh builder whose packet names the gate failure.
+     step 3.2 with a fresh builder whose prompt names the gate failure.
 3. On PASS, run the exact commit command it printed, then read the output to
    confirm the commit was created.
 4. Run `$SDLC record-commit <task>`. It checks the commit against the

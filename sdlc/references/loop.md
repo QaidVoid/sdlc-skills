@@ -39,18 +39,21 @@ A fix loop changes the subject until no confirmed finding with a severity in
    Any further edit belongs to the next round.
 4. In task and close runs, run the gates into `<round>/checks` with
    `$SDLC run`. If a gate fails, skip the critics and go to step 7.
-5. Spawn every instance in `roles.txt` at once with its assigned model,
-   respecting `[harness] max_concurrent`. Each writes
+5. For every instance in `roles.txt`, run `$SDLC packet <round> <instance>`.
+   Spawn the instances at once with their assigned models, respecting
+   `[harness] max_concurrent`, each with a prompt of one line that names its
+   packet path and says to do what it says. Each writes
    `<round>/<instance>.md`.
-6. Spawn one verifier per report that has a non-nit finding or claims a
-   previous finding fixed, on the verifier model assigned to that instance.
-   Each writes `<round>/verify/<instance>.check.md`.
+6. Run `$SDLC packet <round> v-<instance>` for each report that has a non-nit
+   finding or claims a previous finding fixed. Spawn one verifier per report
+   on the verifier model assigned to that instance, with the same one-line
+   prompt. Each writes `<round>/verify/<instance>.check.md`.
 7. Run `$SDLC reconcile <round>` and act on the verdict.
 
 | Verdict | Action |
 | --- | --- |
 | `RERUN` | Respawn each listed missing or invalid role with the validator errors. Same round, same path. After two failed respawns of one role, treat the round as NEEDS_USER. |
-| `ARBITRATE` | Spawn one arbiter with `RECONCILED.md`, the reports it names, and the builder's report. It writes `<round>/arbiter.md`. Reconcile again. |
+| `ARBITRATE` | Run `$SDLC packet <round> arbiter` and spawn one arbiter with the same one-line prompt. It reads `RECONCILED.md`, the reports it names, and the builder's report, and writes `<round>/arbiter.md`. Reconcile again. |
 | `REWORK` | Open the next round and change the subject to resolve every item in the `Open` table. |
 | `NEEDS_USER` | Park the subject: `$SDLC park <task>` for a task, `$SDLC set <epic> status=blocked` for an epic. Record what is needed in `.sdlc/BLOCKED.md` and move on to other work. |
 | `BLOCKED` | `rounds_max` was reached with open items. Park the subject as for NEEDS_USER. |

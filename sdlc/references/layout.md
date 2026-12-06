@@ -41,6 +41,7 @@ snapshot never sees the rest.
           subject.txt       files under review
           roles.txt         role instances to spawn
           assign.json       model and verifier model per instance
+          <instance>.packet.md  what one child needs, written by sdlc packet
           diff.patch
           checks/           gate logs and receipts
           correctness@model-a.md        one per instance, or the plain role name
@@ -84,7 +85,7 @@ Slugs are lowercase words joined by hyphens, at most five words.
 | `runs/*/round-*/<instance>.md` | that role instance |
 | `runs/*/round-*/verify/<instance>.check.md` | that instance's verifier |
 | `runs/*/round-*/arbiter.md` | the arbiter |
-| `run.json`, `snapshot.json`, `subject.txt`, `roles.txt`, `assign.json`, `diff.patch`, receipts, `RECONCILED.md`, `usage.json`, `VERIFY.md`, `*.VERIFICATION.md` | `sdlc` only |
+| `run.json`, `snapshot.json`, `subject.txt`, `roles.txt`, `assign.json`, `diff.patch`, `<instance>.packet.md`, receipts, `RECONCILED.md`, `usage.json`, `VERIFY.md`, `*.VERIFICATION.md` | `sdlc` only |
 | `FOLLOWUPS.md` | `sdlc reconcile` appends, the orchestrator marks triage, and `sdlc new-cycle` moves closed items to the archive |
 | spec files during drafting | the drafting agent that owns that file |
 | spec files after drafting | the orchestrator |

@@ -23,8 +23,10 @@ Follow `$KIT/references/loop.md` for every round.
 
 ## 2. Critique in parallel
 
-Spawn one critic per instance in `roles.txt` at once, with its assigned
-model. Each writes `<round>/<instance>.md` with kind `critic`.
+For each instance in `roles.txt`, run `$SDLC packet <round> <instance>`, then
+spawn it at once on its assigned model with a prompt of one line that names the
+packet path and says to do what it says. Each writes `<round>/<instance>.md`
+with kind `critic`.
 
 - `spec-logic`: contradictions, ambiguity, behavior that cannot happen, and
   plans that work around a defect instead of fixing its cause.
@@ -39,7 +41,9 @@ in `fix` is not a finding.
 
 ## 3. Verify, reconcile, refine
 
-Spawn verifiers, run `$SDLC reconcile <round>`, and follow `loop.md`.
+Spawn a verifier for each instance on its assigned verifier model, with
+`$SDLC packet <round> v-<instance>` and the same one-line prompt. Run
+`$SDLC reconcile <round>`, and follow `loop.md`.
 
 On REWORK, run `$SDLC new-round <run>`, edit the spec files yourself to
 resolve every open item, record the change in a `CHANGES/` record, then

@@ -88,7 +88,7 @@ While status says `repos`:
    repository.
 2. Spawn one repository orchestrator per unfinished repository, on the
    `orchestrator` model, at most `[workspace] parallel` at a time, starting
-   with status's target list. Its packet holds the repository's absolute
+   with status's target list. Its prompt names the repository's absolute
    path, `$KIT`, the restated request, and these rules:
    - invoke the `sdlc` skill for that repository and run every `$SDLC`
      command with `--root <repository>`,
@@ -132,8 +132,10 @@ repository" at a workspace root, ask which one.
 
 ## 5. Spawn children
 
-- Every child prompt carries the packet in `$KIT/references/roles.md`.
-  Children start with zero context.
+- Children start with zero context. For every child of a round, run
+  `$SDLC packet <round> <instance>`, then give it a prompt of one line that
+  names the packet path and says to do what it says. Never assemble a child
+  prompt by hand. See the Packet section of `$KIT/references/roles.md`.
 - Pass each agent the model the script assigned to it when the harness can
   choose a model per agent. See the model groups in
   `$KIT/references/roles.md`.
