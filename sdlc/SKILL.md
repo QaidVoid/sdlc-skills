@@ -29,7 +29,9 @@ judgment calls it cannot.
 
 1. Run `$SDLC status`. If the phase is `init`, run
    `$SDLC init --root <project root>`. The project root is the repository
-   root unless the user names another directory.
+   root unless the user names another directory. When the target has a run,
+   status prints the progress of its latest round, so resume from the first
+   missing receipt, report, or verifier.
 2. Read `$KIT/references/{loop,schema,roles,layout,gates,style}.md` once.
 3. Read `.sdlc/HANDOFF.md` if it exists.
 4. Act on the phase. Run `$SDLC status` again after every phase and every

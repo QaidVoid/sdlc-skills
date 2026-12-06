@@ -72,6 +72,8 @@ PHASE_DOCS = {"orient": "orient", "review": "review", "explore": "research", "do
               "dossier-review": "research", "decide": "research", "spec": "spec",
               "spec-review": "spec-review", "gates": "gates", "task": "task", "commit": "commit",
               "close": "close", "pr": "pr"}
+PHASE_RUN_KINDS = {"orient": "O", "review": "R", "spec-review": "S", "task": "T", "commit": "T",
+                   "close": "X"}
 COMMIT_TYPES = "feat|fix|refactor|perf|test|docs|build|ci|chore|style|revert"
 SUBJECT = re.compile(rf"^(?:{COMMIT_TYPES})(?:\([a-z0-9._/-]+\))?!?: \S.*$")
 ID_CODE = re.compile(r"\b(?:E\d{2}-[ST]\d{2}|TASK-\d+|STORY-\d+|AC-G?\d+|INV-\d+)\b")
@@ -1230,7 +1232,7 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    """Print the phase, its target, the next action, warnings, and the task table."""
+    """Print the phase, target, next action, round progress, warnings, and the task table."""
     try:
         root = find_root(args.root)
     except Fail:
@@ -1243,6 +1245,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         phase, target, action, problems = workspace_phase(root, cfg, phases)
     else:
         phase, target, action, problems = decide(root, cfg)
+    progress = progress_lines(target_round(root, phase, target))
     print(f"root: {root}\nkit: {KIT}\nvcs: {vcs}\nconfig_sha: {config_sha(cfg)}")
     if phases:
         counts: dict[str, int] = {}
@@ -1260,6 +1263,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     if phase in PHASE_DOCS:
         print(f"doc: {KIT}/phases/{PHASE_DOCS[phase]}.md")
     print(f"next: {action}")
+    for line in progress:
+        print(line)
     warnings = []
     if not (root / STATE / ".gitignore").is_file():
         warnings.append(f"{STATE}/.gitignore is missing. Run `sdlc init` so state stays untracked")
@@ -2446,6 +2451,20 @@ def validate_report(rnd: Round, path: Path, needs: set[str] | None = None) -> tu
     return data, errs
 
 
+def required_gates(rnd: Round) -> set[str]:
+    """Return the [commands] keys a task or close round needs a receipt for."""
+    if rnd.kind not in ("T", "X"):
+        return set()
+    required = set(gate_keys(rnd.cfg))
+    if rnd.kind == "X" and command_list(rnd.cfg, "e2e"):
+        required.add("e2e")
+    required.update(k for k in MEASURE_KEYS if command_list(rnd.cfg, k))
+    if (rnd.kind == "T" and command_list(rnd.cfg, "test_focused")
+            and any(rnd.run_dir.glob("round-*/test-author.md"))):
+        required.add("test_focused")
+    return required
+
+
 def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
     """Compute a round's verdict from its reports, verifiers, receipts, and arbiter."""
     blocking = set(rnd.settings["block_on"])
@@ -2475,15 +2494,8 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
 
     gate_failures = []
     if not rnd.research and rnd.kind in ("T", "X"):
-        required = set(gate_keys(rnd.cfg))
-        if rnd.kind == "X" and command_list(rnd.cfg, "e2e"):
-            required.add("e2e")
-        required.update(k for k in MEASURE_KEYS if command_list(rnd.cfg, k))
-        fail_keys_extra = set(MEASURE_KEYS)
-        if (rnd.kind == "T" and command_list(rnd.cfg, "test_focused")
-                and any(rnd.run_dir.glob("round-*/test-author.md"))):
-            required.add("test_focused")
-        fail_keys = (required | {"test_focused"}) - fail_keys_extra
+        required = required_gates(rnd)
+        fail_keys = (required | {"test_focused"}) - set(MEASURE_KEYS)
         advisory = advisory_keys(rnd.root)
         seen_keys: set[str] = set()
         for path in sorted((rnd.dir / "checks").glob("*.receipt.json")):
@@ -3454,6 +3466,52 @@ def latest_task_round(root: Path, task_path: Path) -> Round:
     return Round(root, rounds[-1])
 
 
+def target_round(root: Path, phase: str, target: str | None) -> Round | None:
+    """Return the latest round of the run that belongs to a phase's target, or None without one."""
+    kind = PHASE_RUN_KINDS.get(phase)
+    if kind is None:
+        return None
+    if kind == "T":
+        runs = task_runs(root, resolve_task(root, str(target)))
+    else:
+        pattern = f"{kind}[0-9][0-9][0-9][0-9]-*"
+        runs = [p for p in sorted(runs_dir(root).glob(pattern)) if p.is_dir()]
+        if kind in ("S", "X"):
+            epic = relpath(root, resolve_epic(root, str(target)))
+            runs = [p for p in runs if load_run(p).get("epic") == epic]
+    rounds = round_dirs(runs[-1]) if runs else []
+    return Round(root, rounds[-1]) if rounds else None
+
+
+def progress_lines(rnd: Round | None) -> list[str]:
+    """Return the status lines that say how far a round has got, or none without a round."""
+    if rnd is None:
+        return []
+    lines = [f"run: {rnd.run['id']}  round: {rnd.dir.name}"]
+    if rnd.baseline:
+        required = required_gates(rnd)
+        if rnd.kind == "T" and command_list(rnd.cfg, "mutate"):
+            required.add("mutate")
+        if required:
+            keys: set[str] = set()
+            for path in (rnd.dir / "checks").glob("*.receipt.json"):
+                try:
+                    keys.add(str(read_json(path).get("key")))
+                except Fail:
+                    continue
+            lines.append(f"gates: {len(required & keys)}/{len(required)}")
+    if rnd.roles:
+        done = [role for role in rnd.roles if (rnd.dir / f"{role}.md").is_file()]
+        missing = [role for role in rnd.roles if role not in done]
+        lines.append(f"reports: {len(done)}/{len(rnd.roles)}"
+                     + (f"  missing: {', '.join(missing)}" if missing else ""))
+        present = len(list((rnd.dir / "verify").glob("*.check.md")))
+        lines.append(f"verifiers: {present} present")
+    reconciled = rnd.dir / "RECONCILED.md"
+    verdict = read_frontmatter(reconciled).get("verdict") if reconciled.is_file() else None
+    return lines + [f"verdict: {verdict or 'none'}"]
+
+
 def task_scope(rnd: Round, text: str, recorded: list[str]) -> list[str]:
     patterns = md_items(text, "Files in scope") + md_items(text, "Tests in scope")
     for path in sorted(rnd.run_dir.glob("round-*/test-author.md")):
@@ -4162,7 +4220,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--workspace", action="store_true",
                    help="treat the folder as a workspace of repositories, each with its own .sdlc/")
     p.add_argument("--repos", nargs="+", help="with --workspace, the repositories to include")
-    add("status", cmd_status, "print the current phase and next action")
+    add("status", cmd_status, "print the current phase, next action, and round progress")
     add("config-sha", cmd_config_sha, "print the config hash reports must carry")
     add("base", cmd_base, "print the clean revision a task or epic starts from")
     p = add("new-run", cmd_new_run, "create the next run of a kind")

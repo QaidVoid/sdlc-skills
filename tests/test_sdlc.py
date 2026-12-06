@@ -2513,6 +2513,133 @@ class OpenItems(unittest.TestCase):
             "| cartographer#F001 | info | src/lib.py:1 | entry point |", ""))
 
 
+class RoundProgress(unittest.TestCase):
+    """Status prints how far the latest round of the current target has got."""
+
+    FINDING = OpenItems.FINDING
+    COVER = OpenItems.COVER
+    CRITICS = "correctness, tests, standards, design"
+    SCOUTS = "cartographer, pipewright, toolsmith, warden"
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def progress(self) -> list[str]:
+        """The lines status prints between `next:` and the first problem, warning, or task."""
+        lines = self.p.sdlc("status").splitlines()
+        start = next(i for i, line in enumerate(lines) if line.startswith("next: ")) + 1
+        stop = next((i for i in range(start, len(lines))
+                     if lines[i].startswith(("problem: ", "warning: ", "tasks:"))), len(lines))
+        return lines[start:stop]
+
+    def test_task_round_counts_gates_reports_verifiers_and_the_verdict(self) -> None:
+        p = self.p
+        self.assertEqual(self.progress(), [])
+        rnd = p.build_round_one(buggy=True)
+        run = rnd.parent.name
+        head = f"run: {run}  round: round-01"
+        self.assertEqual(self.progress(), [head, "verdict: none"])
+        p.sdlc("snapshot", str(rnd))
+        missing = f"reports: 0/4  missing: {self.CRITICS}"
+        self.assertEqual(self.progress(), [
+            head, "gates: 0/4", missing, "verifiers: 0 present", "verdict: none"])
+        p.sdlc("run", str(rnd / "checks"), "build")
+        self.assertEqual(self.progress(), [
+            head, "gates: 1/4", missing, "verifiers: 0 present", "verdict: none"])
+        p.report(rnd, "correctness", "critic", "FINDINGS", findings=[self.FINDING],
+                 coverage=self.COVER)
+        self.assertEqual(self.progress(), [
+            head, "gates: 1/4", "reports: 1/4  missing: tests, standards, design",
+            "verifiers: 0 present", "verdict: none"])
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        p.gate(rnd)
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "len is past the end"}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "REWORK")
+        self.assertEqual(self.progress(), [
+            head, "gates: 4/4", "reports: 4/4", "verifiers: 1 present", "verdict: REWORK"])
+        out = p.sdlc("status")
+        self.assertLess(out.index("\nnext: "), out.index(f"\n{head}\n"))
+        self.assertLess(out.index("\nverdict: REWORK\n"), out.index("\ntasks:\n"))
+        p.sdlc("new-round", str(rnd.parent))
+        head = f"run: {run}  round: round-02"
+        self.assertEqual(self.progress(), [head, "verdict: none"])
+        p.sdlc("set", "E01-T01", "status=clean")
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "commit")
+        self.assertEqual(self.progress(), [head, "verdict: none"])
+        jj_config = Path(p.env["JJ_CONFIG"])
+        jj_config.write_text(jj_config.read_text() + '\n[snapshot]\nauto-track = "none()"\n')
+        out = p.sdlc("status")
+        self.assertLess(out.index("\nverdict: none\n"), out.index("\nwarning: "))
+        self.assertEqual(self.progress(), [head, "verdict: none"])
+
+    def test_required_gates_count_every_tool_key_the_task_gates_run(self) -> None:
+        p = self.p
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text()
+                          .replace('mutate = ""', 'mutate = "echo mutated"')
+                          .replace('bench = ""', 'bench = "true"'))
+        rnd = p.build_round_one(buggy=False)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        self.assertIn("gates: 4/6", self.progress())
+        p.sdlc("run", str(rnd / "checks"), "mutate")
+        p.sdlc("run", str(rnd / "checks"), "bench")
+        self.assertIn("gates: 6/6", self.progress())
+
+    def test_research_phases_name_the_latest_run_and_print_no_gates(self) -> None:
+        p = self.p
+        index = p.root / ".sdlc/orientation/INDEX.md"
+        saved = index.read_text()
+        index.unlink()
+        self.assertEqual(self.progress(), [])
+        orient = p.root / p.field(p.sdlc("new-run", "O"), "round")
+        p.sdlc("snapshot", str(orient))
+        self.assertEqual(self.progress(), [
+            "run: O0001-orientation  round: round-01",
+            f"reports: 0/4  missing: {self.SCOUTS}", "verifiers: 0 present", "verdict: none"])
+        index.write_text(saved)
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('mode = "build"', 'mode = "review"'))
+        self.assertEqual(self.progress(), [])
+        p.sdlc("new-run", "R", "--slug", "early")
+        review = p.root / p.field(p.sdlc("new-run", "R", "--slug", "late"), "round")
+        self.assertEqual(self.progress(), [
+            f"run: {review.parent.name}  round: round-01", "verdict: none"])
+
+    def test_fix_phases_name_the_latest_run_of_their_epic(self) -> None:
+        p = self.p
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('e2e = ""', 'e2e = "true"'))
+        p.spec()
+        self.assertEqual(self.progress(), [])
+        p.sdlc("new-run", "S", "--epic", "E01")
+        spec = p.root / p.field(p.sdlc("new-run", "S", "--epic", "E01"), "round")
+        p.sdlc("snapshot", str(spec))
+        critics = ", ".join((spec / "roles.txt").read_text().split())
+        self.assertEqual(self.progress(), [
+            f"run: {spec.parent.name}  round: round-01",
+            f"reports: 0/4  missing: {critics}", "verifiers: 0 present", "verdict: none"])
+        p.sdlc("set", "E01", "status=clean")
+        p.sdlc("gates")
+        task = p.root / ".sdlc/specs/E01-core/TASK-01-feature.md"
+        task.write_text(task.read_text().replace("status: queued", "status: committed"))
+        p.sdlc("set", "E01", f"base_rev={p.sdlc('base').strip()}")
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "close")
+        p.sdlc("new-run", "X", "--epic", "E01")
+        p.write("src/lib.py", "x = 1\n")
+        close = p.root / p.field(p.sdlc("new-run", "X", "--epic", "E01"), "round")
+        p.sdlc("snapshot", str(close))
+        self.assertEqual(self.progress(), [
+            f"run: {close.parent.name}  round: round-01", "gates: 0/4",
+            f"reports: 0/5  missing: integration, correctness, design, perf, adversary",
+            "verifiers: 0 present", "verdict: none"])
+
+
 class Install(unittest.TestCase):
     def test_pack_installs_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
