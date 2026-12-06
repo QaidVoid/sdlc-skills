@@ -51,7 +51,7 @@ judgment calls it cannot.
 | `pr` | Invoke `sdlc-pr` for the target. |
 | `repos` | A workspace: run its repositories. See section 3. |
 | `blocked` | Report `.sdlc/BLOCKED.md` to the user and stop. |
-| `done` | Run `$SDLC tmp --clean`. Summarize the commits, open follow-ups, and decisions for the user. In review mode, summarize `.sdlc/review/INDEX.md` and change nothing. |
+| `done` | Run `$SDLC tmp --clean` and `$SDLC usage`, and report the usage totals. Summarize the commits, open follow-ups, and decisions for the user. In review mode, summarize `.sdlc/review/INDEX.md` and change nothing. |
 
 ## 2. Continue after a phase ends
 
@@ -141,6 +141,11 @@ repository" at a workspace root, ask which one.
   Never nest deeper than `[harness] max_depth`.
 - A fresh agent for every builder, test author, critic, verifier, and
   arbiter. Never reuse a child's context across tasks or rounds.
+- After each child of a round returns, run
+  `$SDLC usage <round> <instance> --in N --out N --cache-read N` with the
+  counts the harness reports. Record 0 for a count the harness does not
+  report. `<instance>` is a name from `roles.txt`, `v-<role>` for its
+  verifier, or `builder`, `test-author`, or `arbiter`.
 
 ## 6. Handoff
 

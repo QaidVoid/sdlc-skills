@@ -1920,6 +1920,104 @@ class PhaseDocs(unittest.TestCase):
         self.assertIsNone(doc())
 
 
+class Usage(unittest.TestCase):
+    """The ledger records each child spawn and sums it per round, run kind, and role."""
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+        config = self.p.root / ".sdlc/config.toml"
+        text = config.read_text()
+        for group, model in (("builder", "b-one"), ("critic", "c-one"), ("verifier", "v-one")):
+            text = text.replace(f'{group} = ""', f'{group} = "{model}"', 1)
+        config.write_text(text)
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def record(self, rnd: Path, instance: str, n_in: int, n_out: int, cache: int = 0,
+               code: int = 0) -> str:
+        return self.p.sdlc("usage", str(rnd), instance, "--in", str(n_in), "--out", str(n_out),
+                           "--cache-read", str(cache), code=code)
+
+    def entries(self, rnd: Path) -> list[dict]:
+        return json.loads((rnd / "usage.json").read_text())["entries"]
+
+    def test_two_entries_then_the_round_table(self) -> None:
+        p = self.p
+        rnd = p.start_task()
+        self.assertIn("no usage.json", p.sdlc("usage", str(rnd), code=1))
+        self.assertIn("recorded builder", self.record(rnd, "builder", 100, 200))
+        p.write("src/lib.py", "def feature_x():\n    return 1\n")
+        p.sdlc("snapshot", str(rnd))
+        self.record(rnd, "correctness", 10, 20, cache=3)
+        self.record(rnd, "correctness", 5, 7)
+        self.record(rnd, "v-correctness", 30, 4)
+        self.record(rnd, "arbiter", 3, 5, cache=1)
+        data = json.loads((rnd / "usage.json").read_text())
+        self.assertEqual(data["schema"], "sdlc-usage/1")
+        entries = data["entries"]
+        self.assertEqual([(e["role"], e["kind"], e["model"]) for e in entries],
+                         [("builder", "builder", "b-one"), ("correctness", "critic", "c-one"),
+                          ("correctness", "critic", "c-one"), ("v-correctness", "verifier", "v-one"),
+                          ("arbiter", "arbiter", "")])
+        self.assertEqual([(e["in"], e["out"], e["cache_read"]) for e in entries],
+                         [(100, 200, 0), (10, 20, 3), (5, 7, 0), (30, 4, 0), (3, 5, 1)])
+        self.assertRegex(entries[0]["at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
+        self.assertEqual(sorted(entries[0]), ["at", "cache_read", "in", "instance", "kind", "model",
+                                              "out", "role"])
+        out = p.sdlc("usage", str(rnd))
+        self.assertEqual(out.splitlines(), [
+            "builder: spawns=1 in=100 out=200 cache_read=0",
+            "correctness: spawns=2 in=15 out=27 cache_read=3",
+            "v-correctness: spawns=1 in=30 out=4 cache_read=0",
+            "arbiter: spawns=1 in=3 out=5 cache_read=1",
+            "total: spawns=5 in=148 out=236 cache_read=4"])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "RERUN")
+        self.assertEqual(len(self.entries(rnd)), 5)
+
+    def test_aggregate_covers_two_runs_and_skips_the_archive(self) -> None:
+        p = self.p
+        rnd = p.start_task()
+        self.record(rnd, "builder", 100, 200)
+        orient = p.root / p.field(p.sdlc("new-run", "O"), "round")
+        p.sdlc("snapshot", str(orient))
+        self.record(orient, "cartographer", 10, 20, cache=5)
+        self.record(orient, "cartographer", 1, 2)
+        self.record(orient, "arbiter", 3, 4)
+        old = p.root / ".sdlc/archive/001/runs/Z0000-old/round-01"
+        old.mkdir(parents=True)
+        (old / "usage.json").write_text(json.dumps({"schema": "sdlc-usage/1", "entries": [
+            {"instance": "cartographer", "role": "cartographer", "kind": "scout", "model": "",
+             "in": 9999, "out": 9999, "cache_read": 0, "at": "2026-01-01T00:00:00+00:00"}]}))
+        out = p.sdlc("usage")
+        self.assertEqual(out.splitlines(), [
+            "kind O: role arbiter: spawns=1 in=3 out=4 cache_read=0",
+            "kind O: role cartographer: spawns=2 in=11 out=22 cache_read=5",
+            "kind T: role builder: spawns=1 in=100 out=200 cache_read=0",
+            "total: spawns=4 in=114 out=226 cache_read=5"])
+
+    def test_rejects_a_negative_count_and_an_unknown_instance(self) -> None:
+        p = self.p
+        rnd = p.start_task()
+        for bad in ("-1", "abc", "1.5"):
+            out = p.sdlc("usage", str(rnd), "builder", "--in", bad, "--out", "0",
+                         "--cache-read", "0", code=2)
+            self.assertIn(f"--in must be a non-negative integer, got {bad!r}", out)
+        self.assertIn("needs --in N --out N --cache-read N",
+                      p.sdlc("usage", str(rnd), "builder", code=2))
+        self.assertIn("`sdlc snapshot`", self.record(rnd, "correctness", 1, 0, code=2))
+        p.write("src/lib.py", "def feature_x():\n    return 1\n")
+        p.sdlc("snapshot", str(rnd))
+        out = self.record(rnd, "nobody", 1, 0, code=2)
+        self.assertIn("nobody is not", out)
+        self.assertIn("correctness", out)
+        self.assertIn("v-correctness", out)
+        self.assertFalse((rnd / "usage.json").exists())
+        orient = p.root / p.field(p.sdlc("new-run", "O"), "round")
+        p.sdlc("snapshot", str(orient))
+        self.assertIn("builder is not", self.record(orient, "builder", 1, 0, code=2))
+
+
 class Install(unittest.TestCase):
     def test_pack_installs_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

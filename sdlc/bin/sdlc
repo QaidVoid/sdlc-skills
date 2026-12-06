@@ -2867,6 +2867,114 @@ def cmd_review_report(args: argparse.Namespace) -> int:
     return 0
 
 
+USAGE_SCHEMA = "sdlc-usage/1"
+
+
+def token_count(raw: str | None, flag: str) -> int:
+    """Parse a token count flag, which must be a non-negative integer."""
+    if raw is None or not re.fullmatch(r"[0-9]+", raw):
+        raise Fail(f"{flag} must be a non-negative integer, got {raw!r}")
+    return int(raw)
+
+
+def spawn_kind(run_kind: str) -> str:
+    """The report kind of the instances `roles.txt` lists for a run kind."""
+    if run_kind == "O":
+        return "scout"
+    return "researcher" if run_kind in RESEARCH_KINDS else "critic"
+
+
+def expected_spawn(rnd: Round, instance: str) -> dict | None:
+    """Return the role, kind, and model a round assigns to an instance it can spawn, or None."""
+    if instance.startswith("v-") and instance[2:] in rnd.roles:
+        info = rnd.instance(instance[2:]) or {"verifier": ""}
+        return {"role": instance, "kind": "verifier", "model": info["verifier"]}
+    if instance in rnd.roles:
+        info = rnd.instance(instance) or {"role": instance, "model": ""}
+        return {"role": info["role"], "kind": spawn_kind(rnd.kind), "model": info["model"]}
+    if instance in FIXED_ROLES and (instance == "arbiter" or rnd.kind == "T"):
+        model = rotated_model(rnd.cfg, instance.replace("-", "_"), rnd.number)
+        return {"role": instance, "kind": instance, "model": model}
+    return None
+
+
+def record_usage(rnd: Round, instance: str, counts: list[int]) -> None:
+    """Append one spawn's token counts to the round's usage ledger."""
+    spawn = expected_spawn(rnd, instance)
+    if spawn is None:
+        expected = [*rnd.roles, *(f"v-{r}" for r in rnd.roles), "arbiter"]
+        if rnd.kind == "T":
+            expected += ["builder", "test-author"]
+        hint = "" if rnd.roles else ". The round has no roles.txt yet: run `sdlc snapshot` first"
+        raise Fail(f"{instance} is not an instance this round expects: "
+                   f"{', '.join(expected)}{hint}")
+    path = rnd.dir / "usage.json"
+    entries = read_usage(path) if path.is_file() else []
+    entry = {"instance": instance, **spawn, "in": counts[0], "out": counts[1],
+             "cache_read": counts[2], "at": now()}
+    data = {"schema": USAGE_SCHEMA, "entries": [*entries, entry]}
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    print(f"recorded {instance}: in={counts[0]} out={counts[1]} cache_read={counts[2]}")
+
+
+def read_usage(path: Path) -> list[dict]:
+    """Read a round's usage ledger."""
+    data = read_json(path)
+    if data.get("schema") != USAGE_SCHEMA or not isinstance(data.get("entries"), list):
+        raise Fail(f"{path}: expected schema {USAGE_SCHEMA} with a list of entries")
+    return data["entries"]
+
+
+def usage_totals(labelled: list[tuple[str, dict]]) -> dict[str, list[int]]:
+    """Sum spawns and token counts per label, in order of first appearance."""
+    totals: dict[str, list[int]] = {}
+    for label, entry in labelled:
+        row = totals.setdefault(label, [0, 0, 0, 0])
+        row[0] += 1
+        for i, key in enumerate(("in", "out", "cache_read"), 1):
+            row[i] += entry[key]
+    return totals
+
+
+def print_usage(totals: dict[str, list[int]]) -> None:
+    """Print one line per label, then the `total:` line."""
+    for label, row in totals.items():
+        print(f"{label}: spawns={row[0]} in={row[1]} out={row[2]} cache_read={row[3]}")
+    total = [sum(row[i] for row in totals.values()) for i in range(4)]
+    print(f"total: spawns={total[0]} in={total[1]} out={total[2]} cache_read={total[3]}")
+
+
+def cmd_usage(args: argparse.Namespace) -> int:
+    """Record one child spawn's token counts, or print the usage of a round or of every run."""
+    root = find_root(args.root)
+    counts = (args.n_in, args.n_out, args.n_cache_read)
+    if args.instance is None and any(count is not None for count in counts):
+        raise Fail("--in, --out and --cache-read record one spawn. "
+                   "Pass <round> <instance> before them")
+    if args.instance:
+        rnd = Round(root, find_round_dir(Path(args.round)))
+        if any(count is None for count in counts):
+            raise Fail("recording a spawn needs --in N --out N --cache-read N")
+        tokens = [token_count(raw, flag) for raw, flag in
+                  zip(counts, ("--in", "--out", "--cache-read"))]
+        record_usage(rnd, args.instance, tokens)
+        return 0
+    if args.round:
+        path = find_round_dir(Path(args.round)) / "usage.json"
+        if not path.is_file():
+            print(f"no usage.json in {relpath(root, path.parent)}. "
+                  "No spawn of this round was recorded", file=sys.stderr)
+            return 1
+        print_usage(usage_totals([(e["instance"], e) for e in read_usage(path)]))
+        return 0
+    labelled: list[tuple[str, dict]] = []
+    for path in sorted(runs_dir(root).glob("*/round-*/usage.json")):
+        kind = load_run(path.parent.parent)["kind"]
+        labelled += [(f"kind {kind}: role {e['role']}", e) for e in read_usage(path)]
+    print_usage(dict(sorted(usage_totals(labelled).items())))
+    return 0
+
+
 def cmd_check_report(args: argparse.Namespace) -> int:
     """Validate reports and print every problem found in each."""
     root = find_root(args.root)
@@ -3698,6 +3806,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("task")
     p = add("lint-prose", cmd_lint_prose, "check Markdown files against the writing rules")
     p.add_argument("files", nargs="+")
+    p = add("usage", cmd_usage,
+            "record a child spawn's token counts, or print usage per round or per run")
+    p.add_argument("round", nargs="?", help="round directory. Without it, every run is summed")
+    p.add_argument("instance", nargs="?", help="the spawned instance to record")
+    p.add_argument("--in", dest="n_in", help="input tokens of the spawn")
+    p.add_argument("--out", dest="n_out", help="output tokens of the spawn")
+    p.add_argument("--cache-read", dest="n_cache_read", help="input tokens read from the cache")
     p = add("new-cycle", cmd_new_cycle, "archive finished work and start the next piece")
     p.add_argument("--mode", required=True, help=f"one of {', '.join(MODES)}")
     p.add_argument("--force", action="store_true", help="archive unfinished tasks too")
