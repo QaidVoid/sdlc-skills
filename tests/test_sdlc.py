@@ -1937,6 +1937,67 @@ class QuickMode(unittest.TestCase):
         self.assertIn("already exists", out)
 
 
+class FindingProof(unittest.TestCase):
+    """A finding may carry a proof that the verifier can rerun."""
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def finding(self) -> dict:
+        return {"id": "F001", "severity": "major", "claim": "feature_x returns 0",
+                "ref": "src/lib.py:6", "quote": "return 1", "impact": "wrong result",
+                "fix": "return 1"}
+
+    def test_a_malformed_proof_is_invalid(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.sdlc("snapshot", str(rnd))
+        coverage = {"paths": ["src/", "tests/"], "dimensions": ["edge cases"]}
+        for proof, message in (
+                ({"command": "", "output": "x"}, "proof.command must be a non-empty string"),
+                ({"command": "a\nb", "output": "x"},
+                 "proof.command must be one line of at most 300 characters"),
+                ({"command": "x" * 301, "output": "x"},
+                 "proof.command must be one line of at most 300 characters"),
+                ({"command": "true", "output": ""}, "proof.output must be a non-empty string"),
+                ({"command": "true", "output": "y" * 2001},
+                 "proof.output must be at most 2000 characters"),
+                ("returns 1", "proof must be a mapping with command and output")):
+            path = p.report(rnd, "correctness", "critic", "FINDINGS",
+                            findings=[dict(self.finding(), proof=proof)], coverage=coverage)
+            self.assertIn(message, p.sdlc("check-report", str(path), code=1))
+
+    def test_a_valid_proof_reaches_open_md(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS",
+                 findings=[dict(self.finding(),
+                                proof={"command": "python3 -m src.lib",
+                                       "output": "AssertionError: got 0\nmore output"})],
+                 coverage={"paths": ["src/", "tests/"], "dimensions": ["edge cases"]})
+        p.clean_critic(rnd, "tests",
+                       checks=[f".sdlc/runs/{rnd.parent.name}/round-01/checks/test-1.receipt.json"])
+        p.clean_critic(rnd, "standards")
+        p.clean_critic(rnd, "design")
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "returns 0"}])
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "REWORK")
+        open_md = (rnd / "OPEN.md").read_text()
+        self.assertIn("- `correctness#F001`", open_md)
+        self.assertIn("proof: python3 -m src.lib", open_md)
+        self.assertIn("AssertionError: got 0", open_md)
+        self.assertNotIn("more output", open_md)
+        reconciled = (rnd / "RECONCILED.md").read_text()
+        self.assertIn("proof: python3 -m src.lib", reconciled)
+        self.assertIn("AssertionError: got 0", reconciled)
+
+
 class Migration(unittest.TestCase):
     PLAN = """---
 schema: sdlc-migration/1

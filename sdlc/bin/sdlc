@@ -2289,6 +2289,22 @@ def check_findings(errs: list[str], rnd: Round, data: dict, kind: str, name: str
             if not nonempty(finding.get(key)):
                 errs.append(f"{label}: {key} must be a non-empty string")
         check_citation(errs, label, finding.get("ref"), finding.get("quote"), rnd)
+        proof = finding.get("proof")
+        if proof is not None:
+            if not isinstance(proof, dict):
+                errs.append(f"{label}: proof must be a mapping with command and output")
+            else:
+                command = proof.get("command")
+                if not nonempty(command):
+                    errs.append(f"{label}: proof.command must be a non-empty string")
+                elif "\n" in command or len(command) > 300:
+                    errs.append(f"{label}: proof.command must be one line of at most 300 "
+                                f"characters")
+                output = proof.get("output")
+                if not nonempty(output):
+                    errs.append(f"{label}: proof.output must be a non-empty string")
+                elif len(output) > 2000:
+                    errs.append(f"{label}: proof.output must be at most 2000 characters")
     status = data.get("status")
     if kind == "critic":
         if status == "CLEAN" and findings:
@@ -2649,7 +2665,7 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
             key = f"{role}#{finding['id']}"
             items[key] = {"key": key, "severity": finding["severity"], "ref": finding["ref"],
                           "claim": finding["claim"], "fix": finding.get("fix", ""),
-                          "state": state, "upheld": False}
+                          "proof": finding.get("proof"), "state": state, "upheld": False}
         fixes = {v["id"]: v["verdict"] for v in (verifier or {}).get("fixes") or []}
         for entry in claimed_fixed:
             key = f"{role}#{entry['id']}"
@@ -2747,6 +2763,8 @@ def analyze(rnd: Round, use_arbiter: bool = True) -> dict:
     def public(item: dict) -> dict:
         public_item = {k: item[k] for k in ("key", "severity", "ref", "claim", "fix", "upheld")}
         public_item["also"] = item.get("also") or []
+        if item.get("proof"):
+            public_item["proof"] = item["proof"]
         return public_item
 
     return {
@@ -2778,10 +2796,24 @@ def md_table(title: str, rows: list[dict], cols: list[str]) -> list[str]:
     return out + [""]
 
 
+def proof_notes(rows: list[dict]) -> list[str]:
+    """Return the proof lines for the open items that carry one."""
+    out: list[str] = []
+    for item in rows:
+        proof = item.get("proof")
+        if not proof:
+            continue
+        output = str(proof.get("output", "")).strip()
+        first = output.splitlines()[0] if output else ""
+        out += [f"- `{item['key']}`", f"  proof: {proof.get('command', '')}", f"  {first}"]
+    return out
+
+
 def render_reconciled(result: dict) -> str:
     out = ["", f"# {result['run']} round {result['round']}: {result['verdict']}", ""]
     out += md_table("Open: must be fixed next round", result["open"],
                     ["key", "severity", "ref", "claim", "fix", "also"])
+    out += proof_notes(result["open"])
     out += md_table("Results", result["results"], ["key", "severity", "state", "ref", "claim"])
     out += md_table("Needs arbitration", result["pending_arbiter"], ["key", "reason"])
     out += md_table("Needs the user", result["needs_user"] + result["blocked"], ["key", "reason"])
@@ -2799,6 +2831,7 @@ def render_open(result: dict) -> str:
     """Render OPEN.md: the verdict and every list a reader needs to finish the round."""
     out = [f"# {result['run']} round-{result['round']:02d}", "", f"Verdict: {result['verdict']}", ""]
     out += md_table("Open", result["open"], ["key", "severity", "ref", "claim", "fix"])
+    out += proof_notes(result["open"])
     out += md_table("Needs arbitration", result["pending_arbiter"], ["key", "reason"])
     asked = [f"- `{item['key']}`: {' '.join(str(item['reason']).split())}"
              for item in result["needs_user"] + result["blocked"]]

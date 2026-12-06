@@ -67,6 +67,7 @@ findings:
     quote: "let end = start + len;"
     impact: <why it matters here>
     fix: <concrete change>
+    proof: {command: <one line>, output: <what it prints>}
 coverage:
   paths: [src/parse.rs, src/lexer/]
   dimensions: [edge cases, error paths]
@@ -101,6 +102,10 @@ Rules the validator enforces:
   consecutive lines. When the quote is elsewhere, the validator prints the
   right line number.
 - `impact` and `fix` are required except for `info`.
+- `proof` is optional. It holds a `command` and its `output` that demonstrate
+  the finding. The verifier runs the command from the project root and
+  compares the output before confirming. The command is one line of at most
+  300 characters, and the output holds at most 2,000 characters.
 - When the round has a subject, `coverage.paths` must cover every subject
   file as an exact path, a directory, or a glob.
 - `checks` lists receipt paths written by `sdlc run`. A CLEAN report cannot
