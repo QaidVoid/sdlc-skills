@@ -30,7 +30,10 @@ A fix loop changes the subject until no confirmed finding with a severity in
 2. In a fix loop, make the change first. A builder writes code, or you edit
    spec files.
 3. `$SDLC snapshot <round>` writes `snapshot.json`, `subject.txt`,
-   `roles.txt`, `assign.json`, and for task and close runs `diff.patch`.
+   `roles.txt`, `assign.json`, and for task and close runs `diff.patch` with
+   a copy of each subject file under `files/`. From round 2 it also writes
+   `delta.patch`, the unified diff from the previous round's copies to the
+   working copy, and prints its path.
    `snapshot.json` holds the base revision, the working-copy changes, and
    hashes of the changed files. Unchanged tracked files are checked against
    the base revision instead, so a snapshot stays small in a large
@@ -43,7 +46,10 @@ A fix loop changes the subject until no confirmed finding with a severity in
    Spawn the instances at once with their assigned models, respecting
    `[harness] max_concurrent`, each with a prompt of one line that names its
    packet path and says to do what it says. Each writes
-   `<round>/<instance>.md`.
+   `<round>/<instance>.md`. From round 2, each critic gets the open items
+   and `delta.patch`. It re-checks each open item of its role and reviews the
+   delta for new problems. The `adversary` critic still reads the whole
+   `diff.patch`.
 6. Run `$SDLC packet <round> v-<instance>` for each report that has a non-nit
    finding or claims a previous finding fixed. Spawn one verifier per report
    on the verifier model assigned to that instance, with the same one-line

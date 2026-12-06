@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import difflib
 import fnmatch
 import functools
 import hashlib
@@ -1516,7 +1517,11 @@ def write_snapshot(root: Path, vcs: str, out: Path, subject: list[str],
 
 
 def cmd_snapshot(args: argparse.Namespace) -> int:
-    """Freeze a round: snapshot.json, subject.txt, roles.txt, assign.json, and diff.patch."""
+    """Freeze a round: snapshot.json, subject.txt, roles.txt, assign.json, and diff.patch.
+
+    Task and close runs also get a copy of each subject file under `files/`, and from round 2
+    `delta.patch`, the change since the previous round.
+    """
     root = find_root(args.root)
     cfg = load_config(root)
     vcs = detect_vcs(root)
@@ -1542,12 +1547,18 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
         subject = list(run.get("subject") or [])
     roles = round_roles(root, cfg, run, changes)
     assign = role_instances(cfg, roles)
+    delta = None
     (round_dir / "subject.txt").write_text("".join(f"{s}\n" for s in subject), encoding="utf-8")
     (round_dir / "roles.txt").write_text("".join(f"{r}\n" for r in assign), encoding="utf-8")
     (round_dir / "assign.json").write_text(json.dumps(assign, indent=2) + "\n", encoding="utf-8")
     if kind in ("T", "X"):
         patch = diff_patch(root, vcs, run.get("since") if kind == "X" else None)
         (round_dir / "diff.patch").write_text(patch, encoding="utf-8")
+        copy_subject(root, round_dir / "files", subject)
+        earlier = round_dir.parent / f"round-{round_number(round_dir) - 1:02d}"
+        delta = round_dir / "delta.patch" if (earlier / "files").is_dir() else None
+        if delta is not None:
+            delta.write_text(delta_patch(root, earlier, subject), encoding="utf-8")
     partial = round_dir / "snapshot.json.partial"
     write_snapshot(root, vcs, partial, subject, changes if kind == "T" else None,
                    verdict_settings(cfg))
@@ -1562,7 +1573,40 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     for name, info in assign.items():
         print(f"  {name}  model={info['model'] or '-'}  verifier={info['verifier'] or '-'}")
     print(f"arbiter: {rotated_model(cfg, 'arbiter', round_number(round_dir)) or '-'}")
+    if delta is not None:
+        print(f"delta: {relpath(root, delta)}")
     return 0
+
+
+def copy_subject(root: Path, folder: Path, subject: list[str]) -> None:
+    """Copy each subject file into `folder` under its project path, for the next round's delta."""
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    for name in subject:
+        target = folder / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / name, target)
+
+
+def text_lines(path: Path) -> list[str]:
+    """Return the lines of a file read as text with errors replaced, or none without the file."""
+    if not path.is_file():
+        return []
+    *lines, last = path.read_text(encoding="utf-8", errors="replace").split("\n")
+    return [line + "\n" for line in lines] + [last] * bool(last)
+
+
+def delta_patch(root: Path, previous: Path, subject: list[str]) -> str:
+    """Return the unified diff from the previous round's file copies to the working copy."""
+    earlier = previous / "subject.txt"
+    before = lines_of(earlier.read_text(encoding="utf-8")) if earlier.is_file() else []
+    out: list[str] = []
+    for name in sorted(set(before) | set(subject)):
+        was, now = text_lines(previous / "files" / name), text_lines(root / name)
+        hunks = list(difflib.unified_diff(was, now, lineterm=""))[2:]
+        if hunks:
+            out += [f"--- a/{name}", f"+++ b/{name}", *hunks]
+    return "".join(line if line.endswith("\n") else line + "\n" for line in out)
 
 
 def cmd_freeze(args: argparse.Namespace) -> int:
@@ -3700,8 +3744,9 @@ def cmd_record_commit(args: argparse.Namespace) -> int:
         r = json.loads(path.read_text(encoding="utf-8"))
         lines.append(f"| {r['key']} | `{r['command']}` | {r['exit_code']} | {r['log']} |")
     lines += ["", "## Reports", ""]
-    lines += [f"- {relpath(root, p)}" for p in sorted(rnd.run_dir.glob("round-*/**/*.md"))
-              if not p.name.endswith(".packet.md")]
+    reports = sorted(rnd.run_dir.glob("round-*/*.md"))
+    reports += sorted(rnd.run_dir.glob("round-*/verify/*.md"))
+    lines += [f"- {relpath(root, p)}" for p in reports if not p.name.endswith(".packet.md")]
     write_frontmatter(report, meta, "\n".join(lines) + "\n")
     print(f"committed: {rev}\nwritten: {relpath(root, report)}")
     return 0

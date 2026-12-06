@@ -43,6 +43,8 @@ snapshot never sees the rest.
           assign.json       model and verifier model per instance
           <instance>.packet.md  what one child needs, written by sdlc packet
           diff.patch
+          files/              a copy of each subject file
+          delta.patch         the change since the previous round, from round 2
           checks/           gate logs and receipts
           correctness@model-a.md        one per instance, or the plain role name
           verify/correctness@model-a.check.md

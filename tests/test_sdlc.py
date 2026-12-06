@@ -2229,13 +2229,13 @@ class Packet(unittest.TestCase):
         self.assertIn("- round: 2\n", text)
         self.assertIn(f"- `.sdlc/runs/{run}/round-01/OPEN.md`", self.read(text))
         self.assertNotIn("RECONCILED", self.read(text))
-        self.assertNotIn("delta.patch", self.read(text))
+        self.assertIn("- `delta.patch`\n", self.read(text))
         self.assertNotIn("RECONCILED", self.read(self.packet(rnd, "correctness")))
-        (rnd2 / "delta.patch").write_text("")
+        (rnd2 / "delta.patch").unlink()
         text = self.packet(rnd2, "correctness")
         self.assertIn(f"- `.sdlc/runs/{run}/round-01/OPEN.md`", self.read(text))
         self.assertNotIn("RECONCILED", self.read(text))
-        self.assertIn("- `delta.patch`\n", self.read(text))
+        self.assertNotIn("delta.patch", self.read(text))
         fixed = self.packet(rnd2, "builder")
         self.assertIn(f"- `.sdlc/runs/{run}/round-01/OPEN.md`\n", self.read(fixed))
         (rnd / "OPEN.md").unlink()
@@ -2638,6 +2638,83 @@ class RoundProgress(unittest.TestCase):
             f"run: {close.parent.name}  round: round-01", "gates: 0/4",
             f"reports: 0/5  missing: integration, correctness, design, perf, adversary",
             "verifiers: 0 present", "verdict: none"])
+
+
+class DeltaPatch(unittest.TestCase):
+    """From round 2 a task snapshot writes delta.patch, the change since the previous round."""
+
+    FINDING = OpenItems.FINDING
+    COVER = OpenItems.COVER
+    FIXED = "def base():\n    return 0\n\n\ndef feature_x(items=(1,)):\n    return 1\n"
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def rework(self, spare: str | None = None) -> tuple[Path, str]:
+        """Return round 1 of a task with a major finding, reconciled to REWORK, and its snapshot
+        output."""
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        if spare:
+            p.write("src/spare.py", spare)
+        out = p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS", findings=[self.FINDING],
+                 coverage=self.COVER)
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "len is past the end"}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "REWORK")
+        return rnd, out
+
+    def test_round_two_writes_a_delta_and_round_one_writes_none(self) -> None:
+        p = self.p
+        rnd, out = self.rework(spare="spare = 1\n")
+        self.assertNotIn("delta: ", out)
+        self.assertFalse((rnd / "delta.patch").exists())
+        for name in ("src/lib.py", "src/spare.py", "tests/feature.txt"):
+            self.assertEqual((rnd / "files" / name).read_bytes(), (p.root / name).read_bytes())
+        rnd2 = p.root / p.field(p.sdlc("new-round", str(rnd.parent)), "round")
+        p.write("src/lib.py", self.FIXED)
+        p.write("src/extra.py", "extra = 1\n")
+        (p.root / "src/spare.py").unlink()
+        p.report(rnd2, "builder", "builder", "COMPLETE", changed=["src/lib.py"],
+                 responses=[{"key": "correctness#F001", "action": "fixed", "note": "returns 1"}])
+        out = p.sdlc("snapshot", str(rnd2))
+        self.assertEqual(p.field(out, "delta"),
+                         f".sdlc/runs/{rnd.parent.name}/round-02/delta.patch")
+        self.assertEqual((rnd2 / "delta.patch").read_text(), "\n".join([
+            "--- a/src/extra.py", "+++ b/src/extra.py", "@@ -0,0 +1 @@", "+extra = 1",
+            "--- a/src/lib.py", "+++ b/src/lib.py", "@@ -3,4 +3,4 @@", " ", " ",
+            " def feature_x(items=(1,)):", "-    return items[len(items)]", "+    return 1",
+            "--- a/src/spare.py", "+++ b/src/spare.py", "@@ -1 +0,0 @@", "-spare = 1",
+        ]) + "\n")
+        p.sdlc("run", str(rnd2 / "checks"), "build")
+        receipt = json.loads((rnd2 / "checks/build-1.receipt.json").read_text())
+        self.assertEqual((receipt["stale"], receipt["drift"]), ([], []))
+
+    def test_verification_lists_reports_and_not_the_copies_of_the_subject(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.write("src/NOTES.md", "notes\n")
+        p.sdlc("snapshot", str(rnd))
+        self.assertEqual((rnd / "files/src/NOTES.md").read_text(), "notes\n")
+        p.gate(rnd)
+        for role in ("correctness", "tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+        p.sdlc("set", "E01-T01", "status=clean")
+        p.sh("sh", "-c", p.field(p.sdlc("check-commit", "E01-T01"), "commit"))
+        p.sdlc("record-commit", "E01-T01")
+        verification = p.root / ".sdlc/specs/E01-core/TASK-01-feature.VERIFICATION.md"
+        files, reports = verification.read_text().split("## Reports\n")
+        self.assertIn("- src/NOTES.md\n", files)
+        self.assertIn("round-01/correctness.md", reports)
+        self.assertNotIn("/files/", reports)
 
 
 class Install(unittest.TestCase):
