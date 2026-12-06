@@ -1805,6 +1805,49 @@ class DroppedTasks(unittest.TestCase):
             self.assertIn("E01-T01 is dropped", out)
 
 
+class ConfirmCommands(unittest.TestCase):
+    """The configure phase asks for confirmation only when [run] confirm_commands is true."""
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def blank_commands(self) -> None:
+        """Empty every gate key, so status stops at the configure phase."""
+        config = self.p.root / ".sdlc/config.toml"
+        text = config.read_text()
+        for key in ("build", "test", "verify"):
+            text = "\n".join(f"{key} = []" if line.startswith(f"{key} = ") else line
+                             for line in text.splitlines())
+        config.write_text(text + "\n")
+
+    def test_the_default_prints_yes(self) -> None:
+        p = self.p
+        self.blank_commands()
+        self.assertIs(tomllib.loads(TEMPLATE.read_text())["run"]["confirm_commands"], True)
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "configure")
+        self.assertEqual(p.field(out, "confirm"), "yes")
+        self.assertTrue(p.field(out, "next").endswith(" and confirm once"))
+
+    def test_false_prints_no_and_the_action_without_the_confirmation(self) -> None:
+        p = self.p
+        self.blank_commands()
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace("confirm_commands = true",
+                                                      "confirm_commands = false"))
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "configure")
+        self.assertEqual(p.field(out, "confirm"), "no")
+        self.assertFalse(p.field(out, "next").endswith("confirm once"))
+        self.assertIn("fill [commands] from the Commands section", p.field(out, "next"))
+        config.write_text(config.read_text().replace("confirm_commands = false",
+                                                      'confirm_commands = "no"'))
+        self.assertIn("[run] confirm_commands must be true or false", p.sdlc("status", code=2))
+
+
 class Migration(unittest.TestCase):
     PLAN = """---
 schema: sdlc-migration/1

@@ -196,6 +196,14 @@ def command_list(cfg: dict, key: str) -> list[str]:
     return []
 
 
+def confirm_commands(cfg: dict) -> bool:
+    """Return whether the configure phase asks the user to confirm the commands once."""
+    value = section(cfg, "run").get("confirm_commands", True)
+    if not isinstance(value, bool):
+        raise Fail("[run] confirm_commands must be true or false")
+    return value
+
+
 def gate_keys(cfg: dict) -> list[str]:
     return [key for key in section(cfg, "commands")
             if key not in TOOL_KEYS and command_list(cfg, key)]
@@ -1115,7 +1123,8 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
         return "done", None, f"summarize {STATE}/review/INDEX.md for the user. Change nothing", []
     if not gate_keys(cfg):
         return ("configure", f"{STATE}/config.toml",
-                "fill [commands] from the Commands section of orientation/INDEX.md and confirm once", [])
+                "fill [commands] from the Commands section of orientation/INDEX.md"
+                + (" and confirm once" if confirm_commands(cfg) else ""), [])
     if cfg.get("mode", "build") == "audit" and not review_done(root):
         return "review", None, "invoke sdlc-review", []
     if not (specs_dir(root) / "INDEX.md").is_file():
@@ -1284,6 +1293,8 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(f"target: {target}")
     if phase in PHASE_DOCS:
         print(f"doc: {KIT}/phases/{PHASE_DOCS[phase]}.md")
+    if phase == "configure":
+        print(f"confirm: {'yes' if confirm_commands(cfg) else 'no'}")
     print(f"next: {action}")
     for line in progress:
         print(line)

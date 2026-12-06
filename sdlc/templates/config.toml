@@ -41,6 +41,8 @@ size = ""
 
 [run]
 timeout_s = 1800
+# Ask the user to confirm [commands] once, in the configure phase.
+confirm_commands = true
 # Commands see PATH, HOME, locale, and common toolchain variables only. Name
 # any other variable they need here. Globs work, such as "NPM_*". Values of
 # passed variables that look secret are masked in logs.
