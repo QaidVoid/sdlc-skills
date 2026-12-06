@@ -8,7 +8,7 @@ between those commands. `$SDLC` means `python3 $KIT/bin/sdlc`.
 
 | Kind | Skill | Loop | Subject |
 | --- | --- | --- | --- |
-| `O` | sdlc-orient | research | the whole repository |
+| `O` | sdlc-orient | research | the whole repository, or the changes since a revision |
 | `R` | sdlc-review | research | the whole repository, a path set, or changes since a revision |
 | `E` | sdlc-research | research | the repository, or a path set, with URLs allowed as evidence |
 | `D` | sdlc-research | fix | the decision dossier: options, roadmap, and spike reports |

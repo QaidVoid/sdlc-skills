@@ -1,6 +1,6 @@
 # Close an epic
 
-Runs once every task of an epic is committed, when `sdlc status` reports
+Runs once every task of an epic is committed or dropped, when `sdlc status` reports
 the close phase.
 
 Tasks that are clean one at a time can still break each other. This phase

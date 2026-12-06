@@ -1801,6 +1801,8 @@ class DroppedTasks(unittest.TestCase):
         p = self.p
         p.spec()
         p.sdlc("set", "E01-T01", "status=dropped")
+        out = p.sdlc("new-run", "T", "--task", "E01-T01", code=2)
+        self.assertIn("E01-T01 is dropped", out)
         for command in ("check-commit", "record-commit"):
             out = p.sdlc(command, "E01-T01", code=2)
             self.assertIn("E01-T01 is dropped", out)
@@ -3323,7 +3325,11 @@ class Retro(unittest.TestCase):
                             "ref": "tests/feature.txt:1", "quote": "feature_x returns 1",
                             "impact": "a regression would slip through", "fix": "cover it"}],
                  coverage={"paths": ["src/", "tests/"], "dimensions": ["coverage"]})
-        p.clean_critic(rnd, "standards")
+        p.report(rnd, "standards", "critic", "FINDINGS",
+                 findings=[{"id": "F001", "severity": "minor", "claim": "the name is vague",
+                            "ref": "src/lib.py:1", "quote": "def base():",
+                            "impact": "readers guess", "fix": "rename it"}],
+                 coverage={"paths": ["src/", "tests/"], "dimensions": ["naming"]})
         p.clean_critic(rnd, "design")
         p.report(rnd, "v-correctness", "verifier", "COMPLETE",
                  verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "len is past the end"}])
@@ -3338,7 +3344,7 @@ class Retro(unittest.TestCase):
         data = (p.root / ".sdlc/retro/DATA.md").read_text()
         self.assertIn("| T | 1 | 1 |", data)
         self.assertIn("| correctness | 1 | 10 | 5 | 3 |", data)
-        self.assertIn(f"| {run_id} | round-01 | REWORK | 0 | 1 | 0 | 1 |", data)
+        self.assertIn(f"| {run_id} | round-01 | REWORK | 0 | 1 | 1 | 1 |", data)
         self.assertIn(f"- `tests#F002` ({run_id} round-01): Not a defect.", data)
         p.sdlc("set", "E01-T01", "status=dropped")
         p.sdlc("set", "E01", "status=done")
@@ -3348,6 +3354,8 @@ class Retro(unittest.TestCase):
         p.write(".sdlc/retro/RETRO.md", "# Retro\n")
         self.assertEqual(p.field(p.sdlc("status"), "phase"), "done")
         p.sdlc("new-cycle", "--mode", "build")
+        p.write(".sdlc/cycle.json", '{"cycle": 2, "first_epic": 2}\n')
+        self.assertIn("the cycle has no run", p.sdlc("retro", code=2))
         archived = p.root / ".sdlc/archive/001/retro"
         self.assertTrue((archived / "DATA.md").is_file())
         self.assertTrue((archived / "RETRO.md").is_file())

@@ -1,7 +1,7 @@
 ---
 name: sdlc-close
 description: >
-  Close an epic once all its tasks are committed. Triages follow-ups into a
+  Close an epic once all its tasks are committed or dropped. Triages follow-ups into a
   cleanup task, then reviews everything the epic changed as one diff with
   close critics, the end-to-end command, and the acceptance criteria of
   every story, plus the global criteria for the last epic. Problems become

@@ -1158,8 +1158,10 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
             return "review", None, "invoke sdlc-review", []
         return "done", None, f"summarize {STATE}/review/INDEX.md for the user. Change nothing", []
     if not gate_keys(cfg):
+        source = ("the project's build and test commands" if mode == "quick"
+                  else "the Commands section of orientation/INDEX.md")
         return ("configure", f"{STATE}/config.toml",
-                "fill [commands] from the Commands section of orientation/INDEX.md"
+                f"fill [commands] from {source}"
                 + (" and confirm once" if confirm_commands(cfg) else ""), [])
     if cfg.get("mode", "build") == "audit" and not review_done(root):
         return "review", None, "invoke sdlc-review", []
@@ -1442,11 +1444,13 @@ def cmd_new_run(args: argparse.Namespace) -> int:
     root = find_root(args.root)
     vcs = detect_vcs(root)
     kind = args.kind
-    run: dict = {"kind": kind, "created": now(), "since": args.since, "subject": []}
+    run: dict = {"kind": kind, "cycle": cycle_info(root)["cycle"], "created": now(),
+                "since": args.since, "subject": []}
     if kind == "T":
         if not args.task:
             raise Fail("a task run needs --task")
         task_path = resolve_task(root, args.task)
+        refuse_dropped(task_path)
         task = read_frontmatter(task_path)
         run["task"] = relpath(root, task_path)
         slug = str(task.get("id", task_path.stem)).lower()
@@ -2894,7 +2898,7 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
     if rnd.baseline is None:
         raise Fail("the round has no snapshot yet")
     result = analyze(rnd)
-    data = {k: v for k, v in result.items() if k not in ("need_keys", "unverified")}
+    data = {k: v for k, v in result.items() if k != "need_keys"}
     write_frontmatter(round_dir / "RECONCILED.md", data, render_reconciled(result))
     (round_dir / "OPEN.md").write_text(render_open(result), encoding="utf-8")
     if result["verdict"] not in ("RERUN", "ARBITRATE") and result["followups"]:
@@ -4110,8 +4114,10 @@ def cmd_retro(args: argparse.Namespace) -> int:
     """Write .sdlc/retro/DATA.md with the cycle's raw numbers for the retro author."""
     root = find_root(args.root)
     folder = runs_dir(root)
+    cycle = cycle_info(root)["cycle"]
     runs = [path for path in sorted(folder.iterdir())
-            if (path / "run.json").is_file()] if folder.is_dir() else []
+            if (path / "run.json").is_file()
+            and load_run(path).get("cycle", cycle) == cycle] if folder.is_dir() else []
     if not runs:
         raise Fail("the cycle has no run, so there is nothing to review")
     kinds: dict[str, list[int]] = {}
@@ -4153,7 +4159,7 @@ def cmd_retro(args: argparse.Namespace) -> int:
                 tally[0] += 1
                 for i, key in enumerate(("in", "out", "cache_read"), 1):
                     tally[i] += entry.get(key) or 0
-    out = [f"# Retro data for cycle {cycle_info(root)['cycle']}", "", "## Runs", "",
+    out = [f"# Retro data for cycle {cycle}", "", "## Runs", "",
            "| kind | runs | rounds |", "| --- | --- | --- |"]
     out += [f"| {kind} | {n[0]} | {n[1]} |" for kind, n in sorted(kinds.items())]
     if spawns:
