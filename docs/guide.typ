@@ -103,12 +103,15 @@
 
 = What the pack is
 
-The pack is eleven skills for an AI coding agent plus one script. Together they
+The pack is twelve skills for an AI coding agent plus one script. Together they
 take a project from a written request to reviewed, committed code with as
 little supervision as possible.
 
 You talk to one skill, `sdlc`. It reads the project state, works out the
-current phase, and hands each phase to its own skill. Those skills spawn
+current phase, and hands each phase to its own skill. Each skill is a two
+sentence stub that points at its procedure in `sdlc/phases/`, and
+`sdlc status` prints that doc as the `doc:` line for the current phase.
+Those skills spawn
 fresh subagents for the actual work: scouts, researchers, test authors,
 builders, critics, verifiers, and an arbiter. Everything that needs no
 judgment, such as hashes, ids, paths, state changes, and the verdict of each
@@ -123,9 +126,11 @@ of computing those things themselves, so they cannot get them wrong.
 - *Reviews run on a frozen snapshot.* Critics read a hashed copy of exactly
   what the builder produced. Every finding quotes the exact line. The commit
   gate refuses anything that differs from that snapshot by one byte.
-- *Every finding is checked.* An independent verifier confirms or refutes
-  each one against the code. An arbiter settles uncertain, repeated, or
-  disputed findings with a final ruling.
+- *Every blocking finding is checked.* An independent verifier confirms or refutes
+  each finding that can block, running any `proof` command it carries and
+  comparing the output. Findings below `block_on` in a fix loop skip the
+  verifier and become follow-ups marked `unverified`. An arbiter settles
+  uncertain, repeated, or disputed findings with a final ruling.
 - *Evidence is mechanical.* Commands run through `sdlc run`, which writes the
   log and a receipt with the exit code and log hash. A report cannot claim a
   pass the receipt does not show.
@@ -161,14 +166,14 @@ gate commands once, questions about intent, and running the publish command your
 
 == Install the skills
 
-Copy all eleven skill directories into one skills directory. They must be
+Copy all twelve skill directories into one skills directory. They must be
 siblings, because every phase skill finds the shared files in the `sdlc`
 directory next to it.
 
 ```sh
 cp -r sdlc sdlc-orient sdlc-review sdlc-spec sdlc-spec-review \
       sdlc-gates sdlc-task sdlc-commit sdlc-close sdlc-pr sdlc-research \
-      ~/.config/kage/skills/
+      sdlc-babysit ~/.config/kage/skills/
 python3 ~/.config/kage/skills/sdlc/bin/sdlc check-install ~/.config/kage/skills
 ```
 
@@ -212,13 +217,19 @@ is current from the files in `.sdlc/`.
   #stage("commit", "one per task") #next
   #stage("close", "per epic") #next
   #stage("pr", "local drafts") #next
+  #stage("retro", "retro/DATA.md") #next
+  #stage("babysit", "untriaged PR logs") #next
   #stage("done", "summary")
 ]
 
 `task` and `commit` repeat for every task. `close` runs when all tasks of an
 epic are committed. `pr` appears only when `[pr] cadence` asks for drafts.
-Two more phases can appear at any time: `blocked`, when nothing runnable
-remains, and `init`, before the project has a `.sdlc/` directory.
+`retro` runs once the cycle has a run and no `RETRO.md`, and `babysit` runs
+when a published draft has an untriaged `[pr] status` log. In `quick` mode
+the orientation is optional, `spec` and `spec-review` are replaced by one
+`sdlc quick` command, and `close` is skipped. Two more phases can appear at
+any time: `blocked`, when nothing runnable remains, and `init`, before the
+project has a `.sdlc/` directory.
 
 == Modes <modes>
 
@@ -232,6 +243,7 @@ are asking.
   [`review`], [Find what is wrong. Ends with a report and changes nothing.], [@review-only],
   [`audit`], [Review, then fix what the review found.], [@review-then-fix],
   [`build`], [Add a feature or fix a bug from your request.], [@build],
+  [`quick`], [Ship one small task with one spec command. No orientation, spec review, or close run.], [@quick],
   [`rewrite`], [Reimplement in a new language or framework, with parity against the original.], [@migrate],
 )
 
@@ -246,14 +258,30 @@ lifecycle:
 + The change happens first, in fix loops. A builder writes code, or the
   orchestrator edits spec files.
 + `sdlc snapshot` freezes the round. It records the base revision and
-  hashes what changed, records the subject under review, picks the roles to
-  spawn, and writes the diff. Unchanged files are checked against the base
-  revision, so a snapshot of LLVM takes about a second and a few hundred
-  bytes.
+  hashes what changed, records the subject under review, copies every
+  subject file into the round, picks the roles to spawn, and writes the
+  diff. Unchanged files are checked against the base revision, so a
+  snapshot of LLVM takes about a second and a few hundred bytes. From
+  round 2 it also writes `delta.patch`, the change since the previous
+  round's copies.
 + Gate commands run through `sdlc run` and leave receipts.
-+ All roles run in parallel. Each writes one report.
-+ A verifier checks every report that has a real finding.
-+ `sdlc reconcile` validates everything and decides the verdict.
++ All roles run in parallel. The orchestrator writes each child's inputs
+  with `sdlc packet <round> <instance>` and gives the child a prompt of one
+  line that names the packet file. Each child writes one report.
++ A verifier checks every report with a finding that could block. In the
+  task, close, and spec-review fix loops, a report whose findings all sit
+  below `block_on` and that claims no fix needs no verifier: its findings
+  become follow-ups marked `unverified`. Research loops verify every
+  non-nit finding.
++ `sdlc reconcile` validates everything, decides the verdict, and writes
+  `RECONCILED.md` plus the short `OPEN.md` that children read.
+
+`sdlc status` prints the round's progress as `run:`, `gates:`, `reports:`,
+`verifiers:`, and `verdict:` lines, so a resumed session continues at the
+first missing receipt, report, or verifier. After each child returns, the
+orchestrator records its tokens with
+`sdlc usage <round> <instance> --in N --out N --cache-read N`. `sdlc usage`
+without arguments prints the cycle's totals per run kind and role.
 
 There are seven kinds of run.
 
@@ -314,7 +342,7 @@ verdict and never overrides it.
   [Spec critics], [`spec-logic`, `spec-coverage`, `spec-testability`, `spec-consistency`.],
   [Task roles], [`test-author` writes failing tests. `builder` makes them pass. Critics `correctness`, `security`, `tests`, `standards`, `design`, `perf`, `integration`, `adversary`, and `supply` review. Rewrites add `parity`. Documentation tasks use `docs` and `visual`.],
   [Research], [Explorers `surveyor`, `prior-art`, `demand`, `valuer`, `skeptic` gather evidence. `prototyper` runs spikes. `decision-architect` writes the options and roadmap.],
-  [Shared], [`v-<role>` verifiers check findings. The `arbiter` gives final rulings.],
+  [Shared], [`v-<role>` verifiers check findings. The `arbiter` gives final rulings. The `retro-author` writes `retro/RETRO.md` from the numbers `sdlc retro` collects.],
 )
 
 The full catalog, including each role's contract, is in
@@ -454,12 +482,12 @@ warns when a critic model has no different verifier model.]
 #table(
   columns: (auto, 1fr),
   [Section], [What it controls],
-  [`mode`], [`research` explores a big decision and ends with your choice. `review` maps the repository, writes a deep review, and stops. `build` goes from the brief to specs. `audit` adds a deep review first and builds specs from its findings. `rewrite` is a migration to a new language or framework. It adds the migration and performance plans, parity tests, and the `parity` and `perf` critics.],
+  [`mode`], [`research` explores a big decision and ends with your choice. `review` maps the repository, writes a deep review, and stops. `build` goes from the brief to specs. `audit` adds a deep review first and builds specs from its findings. `rewrite` is a migration to a new language or framework. It adds the migration and performance plans, parity tests, and the `parity` and `perf` critics. `quick` writes a one task spec with `sdlc quick` and skips the orientation, the spec review, and the close run.],
   [`[docs]`], [`site`: `none` or `vitepress`. With `vitepress`, the spec plans a documentation site. See @docs-site.],
-  [`[run]`], [`timeout_s` per command, `flaky_runs`, how often new tests rerun after implementation, and `env_pass`, extra environment variables commands may see.],
+  [`[run]`], [`timeout_s` per command, `flaky_runs`, how often new tests rerun after implementation, `env_pass`, extra environment variables commands may see, and `confirm_commands`, which decides whether the configure phase asks you once to confirm `[commands]`.],
   [`[harness]`], [`max_concurrent` agents at once and `max_depth` of nesting.],
   [`[workspace]`], [Only in a folder of repositories. `repos` lists them, largest first. `parallel` sets how many run at once. See @workspace.],
-  [`[pr]`], [`cadence`: `none`, `per_task`, or `per_epic`. `publish`: the command the agent hands you to run. Agents never run it.],
+  [`[pr]`], [`cadence`: `none`, `per_task`, or `per_epic`. `publish`: the command the agent hands you to run. Agents never run it. `status` and `comments`: commands with `{url}` that fetch the pull request's state for `sdlc pr-status`.],
   [`[dependencies]`], [`deny` list, `allow` hints, and `add_prefixes`, the package-manager commands a builder may use.],
 )
 
@@ -686,7 +714,8 @@ project, and `status` reports `blocked` until it passes.]
 Invoking the review skill directly means a review and nothing else. On a
 project without `.sdlc/`, the agent runs `sdlc init --mode review`. Review
 mode skips the brief and the gate commands. It maps the repository, runs
-the nine researchers with a verifier for each, and writes the review.
+the nine researchers, gives a verifier to every report with a non-nit
+finding, and writes the review.
 Then `sdlc status` reports `done`, so the agent stops. No spec is written,
 no code changes, and nothing is committed.
 
@@ -730,7 +759,8 @@ and audit mode reviews again.
 then fix everything critical and major.]
 
 With `mode = "audit"`, a deep review runs after orientation. Nine
-researchers read the code in parallel, and every finding is verified. The
+researchers read the code in parallel, and verifiers check every report
+with a non-nit finding. The
 result is `.sdlc/review/`, as in @review-only. The spec phase then turns every confirmed
 blocking finding into a story, and every other confirmed finding is owned
 or explicitly deferred in a change record.
@@ -765,6 +795,24 @@ The bug becomes a `test_first` task. The test author writes a test that
 reproduces the crash, and the red run proves it fails before the fix. The
 builder fixes it, and that test becomes the regression test.
 
+== Do one small task in quick mode <quick>
+
+A change that fits one task needs no map, no spec review, and no close run.
+
+```sh
+sdlc init --mode quick
+sdlc quick --subject "fix: validate the export date range" \
+      --file 'src/export/**' --risk low
+```
+
+The agent writes your request into `BRIEF.md`, then `sdlc quick` turns the
+brief into a spec with one epic, one story, and one task, and prints
+`task: E01-T01`. `--file` names the globs in scope and `--risk` picks the
+critic tier. The task then runs through failing tests, build, review, and
+commit as in @build, and the cycle is done once the task is committed.
+When the brief outgrows one task, run `sdlc new-cycle --mode build` and
+work normally.
+
 == Start the next piece of work <new-cycle>
 
 When status says `done` and you want something new in the same project,
@@ -777,8 +825,11 @@ cycle's brief, review, specs, PR drafts, and gate results to
 `.sdlc/archive/<NNN>/`. The config, decisions, follow-ups, and run history
 stay. Epic numbering continues, so ids never repeat, and `sdlc status`
 shows the cycle and the first free epic. When the archived cycle committed
-code, the orientation is archived too and rebuilt, because the map is out
-of date. A review-only cycle keeps it.
+code, the orientation stays in place and `orientation/stale.json` marks it
+stale for the base revision. The next `orient` phase then runs an
+incremental pass: scouts read the existing map and the changed files, and
+the orchestrator replaces only the module files the changes made wrong or
+missing. A review-only cycle writes no marker.
 
 Closed follow-ups move to the archive too, so `FOLLOWUPS.md` only holds open ones.
 
@@ -793,7 +844,10 @@ Sessions end, context fills up, machines restart. Nothing is lost.
 
 The agent reads `HANDOFF.md`, asks `sdlc status` for the phase, and resumes
 the active task from its latest round. Reports already written and
-validated are kept.
+validated are kept. The orchestrator runs `sdlc handoff --notes` after
+every phase and every task, so `HANDOFF.md` always holds the phase, the
+latest round and reports, and the notes it recorded. The file is script
+written, so it is never stale by an omitted edit.
 
 == Unblock parked work
 
@@ -814,6 +868,11 @@ it.]
 
 The agent restores the parked work, reopens the task with
 `sdlc new-round --reopen`, and continues with a fresh builder.
+
+A task the project no longer needs is dropped instead of parked: the agent
+runs `sdlc set <task> status=dropped` and logs the reason in
+`DECISIONS.md`. A dropped task never runs, never commits, and never blocks
+the cycle or its epic.
 
 A `## project` entry in `BLOCKED.md` means nothing at all can run, for
 example a failing build on the baseline. Fix the cause, delete the entry,
@@ -865,6 +924,27 @@ report back.
 #tip[With jj, push with `jj git push --change @-`, which creates a
 bookmark, then open the pull request for that bookmark. A small wrapper
 script you trust is the cleanest `publish` value.]
+
+== Watch a published pull request <pr-status>
+
+Give the draft the commands that fetch its state from the forge:
+
+```toml
+[pr]
+status = "gh pr view {url} --json state,mergeable,reviews"
+comments = "gh pr view {url} --json comments"
+```
+
+After the pull request is published and its URL is recorded, the agent runs
+`sdlc pr-status <draft>`, or with `--comments`, whenever it needs the
+state. The command runs from the project root with `{url}` replaced by the
+shell quoted URL, and its output lands in the next numbered log under
+`.sdlc/pr/<draft>/`. When a log is newer than the draft's `triaged` key,
+`sdlc status` reports the `babysit` phase. `sdlc-babysit` reads the new
+logs, writes one fix task per real defect into the pull request's epic,
+drafts replies the brief does not cover into
+`.sdlc/pr/<draft>/REPLIES.md` for you to post, and marks the draft triaged
+with `sdlc set`. Agents never post to the forge.
 
 == Work with lint debt or failing tests <lint-debt>
 
@@ -1038,7 +1118,9 @@ less .sdlc/runs/T0004-e01-t03/round-02/RECONCILED.md
 
 `RECONCILED.md` has a human-readable body: open items with their fixes,
 pending arbitration, follow-ups, missing reports, and every validation
-error.
+error. `OPEN.md` beside it is the short list children read instead: the
+open items, what needs arbitration or your answer, invalid and missing
+reports, and unverified findings.
 
 = What you review as a human
 
@@ -1053,6 +1135,7 @@ The pack runs on its own, but a few files are written for you.
   [`DECISIONS.md`], [any time], [Every choice made without asking, with how to undo it.],
   [`BLOCKED.md`], [when told], [The questions only you can answer.],
   [`FOLLOWUPS.md`], [at epic close], [Non-blocking findings and their triage.],
+  [`retro/RETRO.md`], [at cycle end], [What worked, what cost the most, and what to change next cycle.],
   [the commits], [at the end], [One semantic commit per task, already reviewed.],
 )
 
@@ -1067,21 +1150,27 @@ action.
   columns: (auto, 1fr),
   [Command], [Purpose],
   [`init`], [Create `.sdlc/` with its `.gitignore` first, then the config, brief, and logs. `--mode` sets the mode in the new config. `--workspace` sets up a folder of repositories and each repository in it.],
-  [`status`], [Print the phase, target, next action, spec problems, warnings, and task table.],
+  [`status`], [Print the phase, target, next action, the `doc:` line of the phase, the target round's progress as `run:`, `gates:`, `reports:`, `verifiers:`, and `verdict:`, `confirm: yes` in the configure phase, spec problems, warnings, and the task table.],
   [`config-sha`], [Print the config hash that reports carry.],
   [`base`], [Print the clean revision a task or epic starts from. Refuses a dirty working copy.],
-  [`new-run KIND`], [Create the next run with `round-01`. `--task` for `T`. `--epic` for `S` and `X`. `--slug`, `--since`, `--subject` for `R`.],
+  [`new-run KIND`], [Create the next run with `round-01`. `--task` for `T`. `--epic` for `S` and `X`. `--slug`, `--subject` for `R`. `--since REV` for `R` and `O`: the subject is the files changed since that revision.],
   [`new-round RUN`], [Open the next round after `REWORK`. `--reopen` also allows it after a failed commit gate, a park, or a config change.],
-  [`snapshot ROUND`], [Freeze the round and print the baseline hash and the roles to spawn.],
+  [`snapshot ROUND`], [Freeze the round and print the baseline hash and the roles to spawn. In task and close runs it copies every subject file into the round and, from round 2, writes `delta.patch`.],
+  [`packet ROUND INSTANCE`], [Write the packet file of one child of a round. The child's prompt is one line that names it.],
   [`freeze FILE PATHS`], [Hash test files. With `--check`, report any that changed.],
   [`run OUT KEY`], [Run a `[commands]` key and write logs and receipts. `--filter`, `--repeat N`. `--dep CMD` adds a dependency. Under the notary, the notary runs it.],
   [`gates`], [Run every gate key on the base revision and write `VERIFY.md`.],
   [`check-report FILES`], [Validate reports and print every problem in each.],
-  [`reconcile ROUND`], [Validate the round, decide the verdict, write `RECONCILED.md`, and append follow-ups.],
+  [`reconcile ROUND`], [Validate the round, decide the verdict, write `RECONCILED.md` and the short `OPEN.md`, and append follow-ups.],
+  [`usage [ROUND] [INSTANCE]`], [Record one spawn's tokens with `--in N --out N --cache-read N`, or print a round's totals, or the cycle's totals per run kind and role.],
   [`review-report ROUNDS`], [Render the final rounds of one or more completed review runs into `.sdlc/review/`, with a copy in each run's `FINAL/`.],
-  [`new-cycle --mode MODE`], [Archive the finished cycle and start the next piece of work. `--force` archives unfinished tasks too.],
+  [`new-cycle --mode MODE`], [Archive the finished cycle and start the next piece of work. `--force` archives unfinished tasks too. A cycle that committed code keeps the orientation and marks it stale.],
+  [`quick --subject SUBJECT`], [Write a one task spec from the brief in quick mode. `--file GLOB` scopes the task, `--risk TIER` picks the critics.],
+  [`retro`], [Write `.sdlc/retro/DATA.md` with the cycle's numbers for the retro author.],
   [`spike NAME`], [Create a disposable checkout under `.sdlc/tmp/` for a prototype. `--drop` removes it.],
   [`set FILE key=value`], [Change frontmatter in a task, epic, or PR draft. Accepts a task or epic id in place of a path.],
+  [`handoff`], [Write `.sdlc/HANDOFF.md` from status. Each `--notes TEXT` becomes one bullet for the next session.],
+  [`pr-status DRAFT`], [Run the `[pr] status` command of an open draft, or `[pr] comments` with `--comments`, into the draft's next numbered log.],
   [`park TASK`], [Set a task's work aside, mark it blocked, and print the restore command.],
   [`tmp [NAME]`], [Print a fresh scratch directory under `.sdlc/tmp/`. `--clean` removes them all.],
   [`lint-prose FILES`], [Check Markdown files against the writing rules in `style.md`.],
@@ -1143,8 +1232,8 @@ action.
   [Path in `.sdlc/`], [Written by], [Contents],
   [`config.toml`], [you, the agent], [Project configuration.],
   [`BRIEF.md`], [the agent], [The request, non-goals, acceptance, constraints.],
-  [`HANDOFF.md`], [the agent], [Kit path, last action, notes for the next session.],
-  [`orientation/`], [the agent], [The verified repository map: `INDEX.md`, journeys, risks, and one file per module.],
+  [`HANDOFF.md`], [script], [Kit path, phase, latest round and reports, and the notes recorded by `sdlc handoff --notes`.],
+  [`orientation/`], [the agent], [The verified repository map: `INDEX.md`, journeys, risks, one file per module, and `stale.json` after `sdlc new-cycle` marked the map stale for a revision.],
   [`review/`], [script, the agent], [The latest deep review: `INDEX.md` plus one file per area.],
   [`cycle.json`], [script], [The cycle number and the first free epic id.],
   [`research/`], [script, the agent], [Research mode: `evidence/`, `spikes/`, `OPTIONS.md`, `ROADMAP.md`, and your `DECISION.md`. Kept across cycles.],
@@ -1154,11 +1243,12 @@ action.
   [`FOLLOWUPS.md`], [script, the agent], [Non-blocking findings and their triage.],
   [`BLOCKED.md`], [the agent], [Parked work and what it needs.],
   [`gates/`], [script], [Baseline logs and receipts.],
-  [`pr/`], [the agent], [Local PR drafts.],
+  [`pr/`], [script, the agent], [Local PR drafts, and the `status-N.log` and `comments-N.log` files `sdlc pr-status` writes under `<draft>/`.],
   [`tmp/`], [script, agents], [Scratch space. Removed by `sdlc tmp --clean` after each commit.],
   [`specs/`], [the agent], [`INDEX.md`, `migration/`, `PERF.md`, `DOCS.md`, change records, and one directory per epic with stories, tasks, and verification records.],
+  [`retro/`], [script, the agent], [`DATA.md` with the cycle's numbers, written by `sdlc retro`. `RETRO.md`, written by the `retro-author`.],
   [`runs/<run>/run.json`], [script], [Run kind, subject, task or epic.],
-  [`runs/<run>/round-NN/`], [script, agents], [Snapshot, subject, roles, diff, receipts and their notary signatures, reports, verifier checks, arbiter rulings, and `RECONCILED.md`.],
+  [`runs/<run>/round-NN/`], [script, agents], [Snapshot, subject, roles, diff, the subject copies under `files/` and `delta.patch` from round 2, receipts and their notary signatures, packet files, reports, verifier checks, arbiter rulings, `RECONCILED.md`, `OPEN.md`, and `usage.json`.],
 )
 
 The shared contracts live in the `sdlc` skill directory:
@@ -1188,10 +1278,14 @@ The shared contracts live in the `sdlc` skill directory:
 / Parity test: A test whose expected result comes from running the original system.
 / Gate key: Any `[commands]` key except the tool keys `test_focused`, `mutate`, `e2e`, `bench`, and `size`.
 / Park: Moving a blocked task's work out of the working copy so other tasks can run.
+/ Packet: The file `sdlc packet` writes for one child of a round. The child's prompt is one line naming it.
+/ Proof: A command and its output attached to a finding. The verifier runs the command from the project root and compares the output.
+/ Quick mode: The mode that ships one small task from the brief with `sdlc quick`, with no orientation, spec review, or close run.
 / Receipt: The JSON record `sdlc run` writes for every command, with the exit code and log hash.
 / Red run: The test run before implementation that must fail.
 / Research loop: A run that settles what is true without changing anything.
 / Kill criteria: Results that mean a roadmap phase should stop or change course.
 / Spike: A disposable prototype that ports one representative module to measure the real cost of an option.
 / Snapshot: The hashed state of every file at the start of a round's review.
+/ Stale marker: `orientation/stale.json`, written by `sdlc new-cycle` after a cycle that committed code. It names the revision the next orientation run covers.
 / Subject: The files under review in a round.

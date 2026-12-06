@@ -3,7 +3,8 @@
 Skills that take an AI coding agent through one project, from orientation
 to commit, with as little supervision as possible. Tests are written before
 code by a separate agent. Every change is reviewed by parallel critics on a
-frozen snapshot. Every finding is checked by an independent verifier.
+frozen snapshot. Every finding that can block is checked by an independent
+verifier.
 Disputes go to an arbiter instead of the user. Bookkeeping that needs no
 judgment is done by one script, so agents cannot get hashes, ids, paths,
 or verdicts wrong.
@@ -15,14 +16,16 @@ Copy every skill directory into one skills directory:
 ```
 cp -r sdlc sdlc-orient sdlc-review sdlc-spec sdlc-spec-review \
       sdlc-gates sdlc-task sdlc-commit sdlc-close sdlc-pr sdlc-research \
-      ~/.config/kage/skills/
+      sdlc-babysit ~/.config/kage/skills/
 python3 ~/.config/kage/skills/sdlc/bin/sdlc check-install ~/.config/kage/skills
 ```
 
 All skills must be siblings. The `sdlc` directory holds the orchestrator
 skill, the shared references, the phase docs in `sdlc/phases/`, the
-templates, and the `bin/sdlc` script. The script needs Python 3.11 or newer
-and PyYAML.
+templates, and the `bin/sdlc` script. Each skill's `SKILL.md` is a two
+sentence stub that points at its phase doc in `sdlc/phases/`, and
+`sdlc status` prints that doc as the `doc:` line for the current phase. The
+script needs Python 3.11 or newer and PyYAML.
 
 ## Guide
 
@@ -47,6 +50,12 @@ plus one file per area, and changes nothing. To fix what it found, switch
 to audit mode. To start the next piece of work after `done`, run
 `sdlc new-cycle --mode <mode>`.
 
+For a change small enough for one task, use quick mode. Run
+`sdlc init --mode quick`, write the brief, and the agent runs
+`sdlc quick --subject "<commit subject>" [--file <glob>]... [--risk low]`.
+It writes a one task spec from the brief and skips the orientation, the
+spec review, and the close run.
+
 ## Folders of repositories
 
 `sdlc init --workspace` in a folder of repositories sets up every
@@ -60,6 +69,36 @@ Everything lives in `<project>/.sdlc/`. Its own `.gitignore` holds `*`, so
 jj and git never track it and no project file changes to ignore it. The
 layout is in `sdlc/references/layout.md`. Scratch files also stay there,
 in `.sdlc/tmp/`: agents and commands never write to `/tmp`.
+
+## What the script does
+
+`sdlc/bin/sdlc` does the bookkeeping between phases:
+
+- `sdlc packet <round> <instance>` writes one child's packet file. The
+  child's prompt is one line that names the file.
+- `sdlc usage <round> <instance> --in N --out N --cache-read N` records a
+  spawn's tokens. `sdlc usage` prints one round's totals, or the whole
+  cycle's per run kind and role.
+- `sdlc handoff --notes "..."` writes `.sdlc/HANDOFF.md` from status after
+  every phase and task. The file is script written, so it needs no lint.
+- `sdlc status` prints the target round's progress: `run:`, `gates:`,
+  `reports:`, `verifiers:`, `verdict:`. In the configure phase it prints
+  `confirm: yes` when it should ask you once about the gate commands.
+  `[run] confirm_commands = false` skips the question.
+- `sdlc reconcile` writes `OPEN.md` beside `RECONCILED.md`, the short list
+  of open items that children read instead of the full verdict.
+- `sdlc snapshot` copies the subject files into the round and, from
+  round 2, writes `delta.patch`, the change since the previous round.
+- `sdlc new-cycle` keeps `orientation/` when the cycle committed code and
+  writes `orientation/stale.json`, so `sdlc new-run O --since <rev>`
+  refreshes only the files the changes touched.
+- `sdlc retro` writes `.sdlc/retro/DATA.md` with the cycle's numbers for
+  the retro author.
+- `sdlc pr-status <draft> [--comments]` runs `[pr] status` or
+  `[pr] comments` for a published draft into a log. The `babysit` phase
+  triages each new log.
+- `sdlc set <task> status=dropped` abandons a task. It never runs and
+  never blocks the cycle.
 
 ## Phases
 
@@ -79,6 +118,7 @@ action.
 | `sdlc-commit` | One semantic commit after the mechanical gate. | commit, `VERIFICATION.md` |
 | `sdlc-close` | Follow-up triage and a review of the epic's whole diff. | epic status `done` |
 | `sdlc-pr` | Local PR draft. Publishes only on an explicit request. | `.sdlc/pr/` |
+| `sdlc-babysit` | Triage of a published PR's new status and comment logs. | fix tasks, `REPLIES.md` |
 
 ## How quality is enforced
 
@@ -92,10 +132,15 @@ action.
 - **Receipts, not claims.** Commands run through `sdlc run`, which writes
   the log and a receipt with the exit code and log hash. A report cannot
   claim a pass the receipt does not show.
+- **Proof on a finding.** A finding may carry `proof`: a command and its
+  output that demonstrate it. The verifier runs the command from the
+  project root and compares the output before confirming.
 - **Two loop types.** Research loops (orientation, review) end when every
   finding is confirmed or refuted. Fix loops (spec review, task, close) end
   when no confirmed finding at a `block_on` severity remains. Nits never
-  block. They go to follow-ups and are triaged when the epic closes.
+  block. They go to follow-ups and are triaged when the epic closes. A
+  report whose findings all sit below `block_on` needs no verifier: its
+  findings become follow-ups marked `unverified`.
 - **Arbiter.** Uncertain verdicts, repeated findings, and builder disputes
   get one final ruling. Only questions of intent reach the user.
 - **Model ensembles.** List several models for `critic` and every critic
