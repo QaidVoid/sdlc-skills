@@ -2212,8 +2212,8 @@ def check_findings(errs: list[str], rnd: Round, data: dict, kind: str, name: str
     if not isinstance(checks, list):
         errs.append("checks must be a list of receipt paths")
     else:
-        for name in checks:
-            check_receipt(errs, rnd, name, status)
+        for receipt in checks:
+            check_receipt(errs, rnd, receipt, status)
     if kind != "critic":
         return
     expected = {i["key"].split("#", 1)[1] for i in rnd.prev_open(name)}

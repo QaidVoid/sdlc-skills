@@ -459,6 +459,31 @@ class Regressions(unittest.TestCase):
     def tearDown(self) -> None:
         self.p.close()
 
+    def test_receipts_do_not_hide_the_previous_round(self) -> None:
+        p = self.p
+        rnd = p.build_round_one()
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS",
+                 findings=[{"id": "F001", "severity": "major", "claim": "index out of range",
+                            "ref": "src/lib.py:6", "quote": "return items[len(items)]",
+                            "impact": "always raises", "fix": "return 1"}],
+                 coverage={"paths": ["src/", "tests/"], "dimensions": ["edge cases"]})
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "len is past the end"}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "REWORK")
+        rnd2 = p.root / p.field(p.sdlc("new-round", str(rnd.parent)), "round")
+        p.sdlc("snapshot", str(rnd2))
+        p.gate(rnd2)
+        receipt = (rnd2 / "checks/build-1.receipt.json").relative_to(p.root).as_posix()
+        honest = p.clean_critic(rnd2, "correctness", checks=[receipt],
+                                previous=[{"id": "F001", "status": "fixed"}])
+        p.sdlc("check-report", str(honest))
+        silent = p.clean_critic(rnd2, "correctness", checks=[receipt])
+        self.assertIn("previous must mark", p.sdlc("check-report", str(silent), code=1))
+
     def complete_round(self, rnd: Path) -> None:
         p = self.p
         p.sdlc("snapshot", str(rnd))
