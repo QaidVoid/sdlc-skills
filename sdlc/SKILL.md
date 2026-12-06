@@ -22,6 +22,7 @@ judgment calls it cannot.
   child.
 - `$SDLC` means `python3 $KIT/bin/sdlc`. It needs Python 3.11 or newer and
   PyYAML.
+- `$KIT/phases/<name>.md` holds each phase's procedure.
 - Project state lives in `<root>/.sdlc/`. See `$KIT/references/layout.md`.
 
 ## 1. Start or resume

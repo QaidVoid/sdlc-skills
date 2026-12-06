@@ -68,6 +68,10 @@ STATUS_BY_KIND = {
 }
 CITED_KINDS = {"scout", "researcher", "critic", "verifier", "arbiter"}
 FIXED_ROLES = {"builder": "builder", "test-author": "test-author", "arbiter": "arbiter"}
+PHASE_DOCS = {"orient": "orient", "review": "review", "explore": "research", "dossier": "research",
+              "dossier-review": "research", "decide": "research", "spec": "spec",
+              "spec-review": "spec-review", "gates": "gates", "task": "task", "commit": "commit",
+              "close": "close", "pr": "pr"}
 COMMIT_TYPES = "feat|fix|refactor|perf|test|docs|build|ci|chore|style|revert"
 SUBJECT = re.compile(rf"^(?:{COMMIT_TYPES})(?:\([a-z0-9._/-]+\))?!?: \S.*$")
 ID_CODE = re.compile(r"\b(?:E\d{2}-[ST]\d{2}|TASK-\d+|STORY-\d+|AC-G?\d+|INV-\d+)\b")
@@ -1253,6 +1257,8 @@ def cmd_status(args: argparse.Namespace) -> int:
           f"first epic: E{info['first_epic']:02d}\nphase: {phase}")
     if target:
         print(f"target: {target}")
+    if phase in PHASE_DOCS:
+        print(f"doc: {KIT}/phases/{PHASE_DOCS[phase]}.md")
     print(f"next: {action}")
     warnings = []
     if not (root / STATE / ".gitignore").is_file():
@@ -3598,6 +3604,7 @@ def cmd_check_install(args: argparse.Namespace) -> int:
             problems.append(f"{name}/SKILL.md: description is missing")
         docs.append(skill)
     docs += sorted((kit / "references").glob("*.md"))
+    docs += sorted((kit / "phases").glob("*.md"))
     for doc in docs:
         text = doc.read_text(encoding="utf-8")
         for ref in set(re.findall(r"\$KIT/([A-Za-z0-9_./{},-]+)", text)):

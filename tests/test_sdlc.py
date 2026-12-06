@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -1840,6 +1841,85 @@ class GitFlow(unittest.TestCase):
         self.assertEqual(task["commit"], p.sh("git", "rev-parse", "HEAD").stdout.strip())
 
 
+PHASE_SKILLS = ("sdlc-orient", "sdlc-review", "sdlc-research", "sdlc-spec", "sdlc-spec-review",
+                "sdlc-gates", "sdlc-task", "sdlc-commit", "sdlc-close", "sdlc-pr")
+REPO = CLI.parents[2]
+
+
+def sentences(text: str) -> list[str]:
+    """Split text into sentences, with code in backticks removed first."""
+    plain = re.sub(r"`[^`]*`", "", text)
+    return [s for s in re.split(r"(?<=[.!?])\s+", " ".join(plain.split())) if s.strip()]
+
+
+class PhaseDocs(unittest.TestCase):
+    """Each phase skill is a stub that points at its phase doc, and status names that doc."""
+
+    def test_every_stub_names_an_existing_phase_doc(self) -> None:
+        for skill in PHASE_SKILLS:
+            body = (REPO / skill / "SKILL.md").read_text().split("---\n", 2)[2]
+            named = re.search(r"\$KIT/phases/([a-z-]+\.md)", body)
+            self.assertIsNotNone(named, f"{skill} names no phase doc")
+            self.assertEqual(named.group(1), skill.removeprefix("sdlc-") + ".md")
+            self.assertEqual(len(sentences(body)), 2, f"{skill} body:\n{body}")
+            doc = REPO / "sdlc" / "phases" / named.group(1)
+            self.assertTrue(doc.is_file(), f"{skill} names a missing phase doc")
+            text = doc.read_text()
+            self.assertTrue(text.startswith("# "), skill)
+            self.assertIn("`$SDLC` means `python3 $KIT/bin/sdlc`", text)
+
+    def test_status_names_the_phase_doc_of_each_skill_phase(self) -> None:
+        p = Project("jj")
+        self.addCleanup(p.close)
+
+        def doc() -> str | None:
+            return next((line.removeprefix("doc: ") for line in p.sdlc("status").splitlines()
+                         if line.startswith("doc: ")), None)
+
+        kit = p.field(p.sdlc("status"), "kit")
+        self.assertEqual(doc(), f"{kit}/phases/spec.md")
+        p.spec()
+        self.assertEqual(doc(), f"{kit}/phases/spec-review.md")
+        p.sdlc("set", "E01", "status=clean")
+        self.assertEqual(doc(), f"{kit}/phases/gates.md")
+        p.sdlc("gates")
+        self.assertEqual(doc(), f"{kit}/phases/task.md")
+        p.sdlc("set", "E01-T01", "status=clean")
+        self.assertEqual(doc(), f"{kit}/phases/commit.md")
+        index = p.root / ".sdlc/orientation/INDEX.md"
+        saved = index.read_text()
+        index.unlink()
+        self.assertEqual(doc(), f"{kit}/phases/orient.md")
+        index.write_text(saved)
+
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('mode = "build"', 'mode = "review"'))
+        self.assertEqual(doc(), f"{kit}/phases/review.md")
+        config.write_text(config.read_text().replace('mode = "review"', 'mode = "research"'))
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "explore")
+        self.assertEqual(doc(), f"{kit}/phases/research.md")
+
+    def test_status_prints_no_doc_outside_a_skill_phase(self) -> None:
+        p = Project("jj")
+        self.addCleanup(p.close)
+
+        def doc() -> str | None:
+            return next((line.removeprefix("doc: ") for line in p.sdlc("status").splitlines()
+                         if line.startswith("doc: ")), None)
+
+        shutil.copyfile(TEMPLATE.parent / "BRIEF.md", p.root / ".sdlc/BRIEF.md")
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "brief")
+        self.assertIsNone(doc())
+        out = p.sdlc("status", "--root", str(p.root.parent))
+        self.assertEqual(p.field(out, "phase"), "init")
+        self.assertIsNone(doc())
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('mode = "build"', 'mode = "review"'))
+        p.write(".sdlc/review/INDEX.md", "# Review\n\nAll good.\n")
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "done")
+        self.assertIsNone(doc())
+
+
 class Install(unittest.TestCase):
     def test_pack_installs_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1850,6 +1930,20 @@ class Install(unittest.TestCase):
             proc = subprocess.run(["python3", str(Path(tmp) / "sdlc/bin/sdlc"),
                                    "check-install", tmp], capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_install_check_catches_missing_phase_docs_and_their_references(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for skill in CLI.parents[2].glob("sdlc*"):
+                if skill.is_dir():
+                    shutil.copytree(skill, Path(tmp) / skill.name)
+            (Path(tmp) / "sdlc/phases/task.md").unlink()
+            with (Path(tmp) / "sdlc/phases/review.md").open("a") as handle:
+                handle.write("\nSee `$KIT/references/nothing.md`.\n")
+            proc = subprocess.run(["python3", str(Path(tmp) / "sdlc/bin/sdlc"),
+                                   "check-install", tmp], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("sdlc-task/SKILL.md: missing $KIT/phases/task.md", proc.stdout)
+            self.assertIn("sdlc/phases/review.md: missing $KIT/references/nothing.md", proc.stdout)
 
 
 if __name__ == "__main__":

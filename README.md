@@ -20,8 +20,9 @@ python3 ~/.config/kage/skills/sdlc/bin/sdlc check-install ~/.config/kage/skills
 ```
 
 All skills must be siblings. The `sdlc` directory holds the orchestrator
-skill, the shared references, the templates, and the `bin/sdlc` script.
-The script needs Python 3.11 or newer and PyYAML.
+skill, the shared references, the phase docs in `sdlc/phases/`, the
+templates, and the `bin/sdlc` script. The script needs Python 3.11 or newer
+and PyYAML.
 
 ## Guide
 
