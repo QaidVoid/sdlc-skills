@@ -3221,6 +3221,81 @@ class MinorFindings(unittest.TestCase):
                          [("prior-art#F001", "confirmed")])
 
 
+class PrStatus(unittest.TestCase):
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def done_project(self) -> None:
+        """Take a fresh project to the done phase with a dropped task and no runs."""
+        p = self.p
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('status = ""', 'status = "echo {url}"'))
+        p.spec()
+        p.sdlc("set", "E01", "status=done")
+        p.sdlc("set", "E01-T01", "status=dropped")
+        p.sdlc("gates")
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "done")
+
+    def open_draft(self) -> None:
+        self.p.write(".sdlc/pr/PR-E01-T01.md",
+                     "---\nschema: sdlc-pr/2\nstatus: open\ntasks: [E01-T01]\nepics: []\n"
+                     "url: https://example.com/pr/1\n---\n\n# Add feature\n")
+
+    def test_pr_status_writes_a_numbered_log(self) -> None:
+        p = self.p
+        self.done_project()
+        self.open_draft()
+        out = p.sdlc("pr-status", "PR-E01-T01")
+        self.assertEqual(p.field(out, "log"), ".sdlc/pr/PR-E01-T01/status-1.log")
+        self.assertEqual(p.field(out, "exit"), "0")
+        self.assertEqual((p.root / ".sdlc/pr/PR-E01-T01/status-1.log").read_text().strip(),
+                         "https://example.com/pr/1")
+        out = p.sdlc("pr-status", "PR-E01-T01.md")
+        self.assertEqual(p.field(out, "log"), ".sdlc/pr/PR-E01-T01/status-2.log")
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('comments = ""',
+                                                     'comments = "echo comment {url}"'))
+        out = p.sdlc("pr-status", "PR-E01-T01", "--comments")
+        self.assertEqual(p.field(out, "log"), ".sdlc/pr/PR-E01-T01/comments-1.log")
+        self.assertIn("comment https://example.com/pr/1",
+                      (p.root / ".sdlc/pr/PR-E01-T01/comments-1.log").read_text())
+
+    def test_untriaged_log_gives_babysit_and_triage_clears_it(self) -> None:
+        p = self.p
+        self.done_project()
+        self.open_draft()
+        p.sdlc("pr-status", "PR-E01-T01")
+        out = p.sdlc("status")
+        kit = p.field(out, "kit")
+        self.assertEqual((p.field(out, "phase"), p.field(out, "target")),
+                         ("babysit", ".sdlc/pr/PR-E01-T01.md"))
+        self.assertEqual(p.field(out, "doc"), f"{kit}/phases/babysit.md")
+        p.sdlc("set", ".sdlc/pr/PR-E01-T01.md", "triaged=status-1.log")
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "done")
+        p.sdlc("pr-status", "PR-E01-T01")
+        self.assertEqual(p.field(p.sdlc("status"), "phase"), "babysit")
+
+    def test_a_missing_key_or_url_fails(self) -> None:
+        p = self.p
+        self.done_project()
+        self.open_draft()
+        config = p.root / ".sdlc/config.toml"
+        saved = config.read_text()
+        config.write_text(saved.replace('status = "echo {url}"', 'status = ""'))
+        self.assertIn("[pr] status is empty", p.sdlc("pr-status", "PR-E01-T01", code=2))
+        config.write_text(saved)
+        draft = p.root / ".sdlc/pr/PR-E01-T01.md"
+        text = draft.read_text().replace("url: https://example.com/pr/1", "url: ")
+        draft.write_text(text)
+        self.assertIn("url is empty", p.sdlc("pr-status", "PR-E01-T01", code=2))
+        draft.write_text(text.replace("status: open", "status: draft"))
+        self.assertIn("status must be open", p.sdlc("pr-status", "PR-E01-T01", code=2))
+        self.assertIn("is not a PR draft", p.sdlc("pr-status", "PR-E99", code=2))
+
+
 class Install(unittest.TestCase):
     def test_pack_installs_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -3231,6 +3306,17 @@ class Install(unittest.TestCase):
             proc = subprocess.run(["python3", str(Path(tmp) / "sdlc/bin/sdlc"),
                                    "check-install", tmp], capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_install_check_requires_the_babysit_skill(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for skill in CLI.parents[2].glob("sdlc*"):
+                if skill.is_dir():
+                    shutil.copytree(skill, Path(tmp) / skill.name)
+            shutil.rmtree(Path(tmp) / "sdlc-babysit")
+            proc = subprocess.run(["python3", str(Path(tmp) / "sdlc/bin/sdlc"),
+                                   "check-install", tmp], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("missing sdlc-babysit/SKILL.md", proc.stdout)
 
     def test_install_check_catches_missing_phase_docs_and_their_references(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -108,6 +108,10 @@ max_depth = 2
 cadence = "none"
 # Publishing command. Agents never run it. sdlc-pr hands it to you to run.
 publish = ""
+# Status command for `sdlc pr-status`. {url} becomes the pull request URL.
+status = ""
+# Comments command for `sdlc pr-status --comments`. {url} becomes the URL.
+comments = ""
 
 [docs]
 # none | vitepress. With vitepress, the spec plans a documentation site in

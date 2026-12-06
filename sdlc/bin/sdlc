@@ -58,7 +58,7 @@ TASK_STATES = ("queued", "tests", "implementing", "reviewing", "clean", "committ
 ACTIVE_STATES = {"tests", "implementing", "reviewing"}
 MODES = ("build", "audit", "rewrite", "review", "research", "quick")
 EPIC_STATES = ("draft", "review", "clean", "closing", "done", "blocked")
-STRING_KEYS = {"commit", "base_rev", "url", "id", "epic", "story"}
+STRING_KEYS = {"commit", "base_rev", "url", "id", "epic", "story", "triaged"}
 STATUS_BY_KIND = {
     "scout": {"COMPLETE", "BLOCKED"},
     "researcher": {"COMPLETE", "BLOCKED"},
@@ -73,7 +73,7 @@ FIXED_ROLES = {"builder": "builder", "test-author": "test-author", "arbiter": "a
 PHASE_DOCS = {"orient": "orient", "review": "review", "explore": "research", "dossier": "research",
               "dossier-review": "research", "decide": "research", "spec": "spec",
               "spec-review": "spec-review", "gates": "gates", "task": "task", "commit": "commit",
-              "close": "close", "pr": "pr"}
+              "close": "close", "pr": "pr", "babysit": "babysit"}
 PHASE_RUN_KINDS = {"orient": "O", "review": "R", "spec-review": "S", "task": "T", "commit": "T",
                    "close": "X"}
 COMMIT_TYPES = "feat|fix|refactor|perf|test|docs|build|ci|chore|style|revert"
@@ -930,6 +930,40 @@ def pr_coverage(root: Path) -> tuple[set[str], set[str]]:
     return tasks, epics
 
 
+def pr_draft(root: Path, name: str) -> Path:
+    """Resolve a PR draft name, with or without the .md, to its file under .sdlc/pr/."""
+    path = root / STATE / "pr" / (name if name.endswith(".md") else f"{name}.md")
+    if not path.is_file():
+        raise Fail(f"{relpath(root, path)} is not a PR draft")
+    return path
+
+
+def numbered_logs(folder: Path, key: str) -> dict[int, Path]:
+    """Return a folder's <key>-<N>.log files keyed by their number."""
+    out: dict[int, Path] = {}
+    if folder.is_dir():
+        for path in folder.glob(f"{key}-*.log"):
+            if m := re.fullmatch(rf"{key}-(\d+)\.log", path.name):
+                out[int(m.group(1))] = path
+    return out
+
+
+def untriaged_pr(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]] | None:
+    """Return the babysit phase for the first open draft with a status log past its triage."""
+    command = section(cfg, "pr").get("status")
+    if not isinstance(command, str) or not command.strip():
+        return None
+    for path in sorted((root / STATE / "pr").glob("PR-*.md")):
+        data = read_frontmatter(path)
+        if data.get("status") != "open" or not str(data.get("url") or "").strip():
+            continue
+        logs = numbered_logs(path.parent / path.stem, "status")
+        mark = re.fullmatch(r"status-(\d+)\.log", str(data.get("triaged") or ""))
+        if logs and (mark is None or int(mark.group(1)) < max(logs)):
+            return "babysit", relpath(root, path), f"invoke sdlc-babysit for {path.name}", []
+    return None
+
+
 def research_dir(root: Path) -> Path:
     return root / STATE / "research"
 
@@ -1180,6 +1214,8 @@ def decide(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
     if parked or any(t.get("status") in ("queued", "blocked") for t in tasks):
         return ("blocked", None,
                 f"nothing runnable remains. Report the parked work in {STATE}/BLOCKED.md", [])
+    if (babysit := untriaged_pr(root, cfg)) is not None:
+        return babysit
     if (research_dir(root) / "ROADMAP.md").is_file():
         return ("done", None, "summarize the cycle, then check the exit and kill criteria in "
                 "research/ROADMAP.md with the user before the next phase", [])
@@ -3562,6 +3598,36 @@ def cmd_set(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_pr_status(args: argparse.Namespace) -> int:
+    """Run the [pr] status or comments command of an open draft into its next numbered log."""
+    root = find_root(args.root)
+    cfg = load_config(root)
+    draft = pr_draft(root, args.draft)
+    data = read_frontmatter(draft)
+    if data.get("status") != "open":
+        raise Fail(f"{relpath(root, draft)}: status must be open, got {data.get('status')!r}")
+    url = str(data.get("url") or "").strip()
+    if not url:
+        raise Fail(f"{relpath(root, draft)}: url is empty. Run "
+                   "`sdlc set <draft> status=open url=<url>` once the pull request is published")
+    key = "comments" if args.comments else "status"
+    command = section(cfg, "pr").get(key)
+    if not isinstance(command, str) or not command.strip():
+        raise Fail(f"[pr] {key} is empty. Set it in {STATE}/config.toml")
+    folder = draft.parent / draft.stem
+    folder.mkdir(parents=True, exist_ok=True)
+    log = folder / f"{key}-{max(numbered_logs(folder, key), default=0) + 1}.log"
+    timeout = section(cfg, "run").get("timeout_s", 1800)
+    tmpdir = scratch(root, f"pr-{key}-")
+    try:
+        code, _, _, _ = execute(command.replace("{url}", shlex.quote(url)), root, log, timeout,
+                                cfg, tmpdir)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    print(f"log: {relpath(root, log)}\nexit: {code}")
+    return code
+
+
 def task_runs(root: Path, task_path: Path) -> list[Path]:
     name = relpath(root, task_path)
     return [p for p in sorted(runs_dir(root).glob("T*"))
@@ -4430,7 +4496,8 @@ def cmd_check_install(args: argparse.Namespace) -> int:
     """Verify an installed pack: skills, names, $KIT references, roles, and the CLI."""
     skills = Path(args.skills_dir).resolve()
     names = ("sdlc", "sdlc-orient", "sdlc-review", "sdlc-spec", "sdlc-spec-review",
-             "sdlc-gates", "sdlc-task", "sdlc-commit", "sdlc-close", "sdlc-pr", "sdlc-research")
+             "sdlc-gates", "sdlc-task", "sdlc-commit", "sdlc-close", "sdlc-pr", "sdlc-babysit",
+             "sdlc-research")
     kit = skills / "sdlc"
     problems = []
     docs = []
@@ -4559,6 +4626,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("handoff", cmd_handoff, "write the handoff for the next session")
     p.add_argument("--notes", action="append", default=[], metavar="TEXT",
                    help="one line the next session must know. Repeat it for each line")
+    p = add("pr-status", cmd_pr_status,
+            "run the [pr] status or comments command of an open draft into a log")
+    p.add_argument("draft", help="a PR draft under .sdlc/pr/, with or without the .md")
+    p.add_argument("--comments", action="store_true",
+                   help="run [pr] comments instead of [pr] status")
     p = add("quick", cmd_quick, "write a one task spec from the brief. Needs mode = \"quick\"")
     p.add_argument("--subject", required=True, help="commit subject for the task")
     p.add_argument("--file", action="append", default=[], metavar="GLOB",

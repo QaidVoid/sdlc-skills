@@ -52,6 +52,7 @@ judgment calls it cannot.
 | `commit` | Invoke `sdlc-commit` for the target task. |
 | `close` | Invoke `sdlc-close` for the target epic. |
 | `pr` | Invoke `sdlc-pr` for the target. |
+| `babysit` | Invoke `sdlc-babysit` for the target draft. |
 | `repos` | A workspace: run its repositories. See section 3. |
 | `blocked` | Report `.sdlc/BLOCKED.md` to the user and stop. |
 | `done` | Run `$SDLC tmp --clean` and `$SDLC usage`, and report the usage totals. Summarize the commits, open follow-ups, and decisions for the user. In review mode, summarize `.sdlc/review/INDEX.md` and change nothing. |
