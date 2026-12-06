@@ -15,7 +15,7 @@ snapshot never sees the rest.
     .gitignore              *
     config.toml             project configuration
     BRIEF.md                the current request
-    HANDOFF.md              notes for the next session
+    HANDOFF.md              notes for the next session, written by sdlc handoff
     orientation/            repository map: INDEX.md, journeys.md, risks.md, modules/
     review/                 latest deep review: INDEX.md plus one file per area
     research/               research mode: evidence/, spikes/, OPTIONS.md, ROADMAP.md, DECISION.md
@@ -85,14 +85,14 @@ Slugs are lowercase words joined by hyphens, at most five words.
 | `runs/*/round-*/<instance>.md` | that role instance |
 | `runs/*/round-*/verify/<instance>.check.md` | that instance's verifier |
 | `runs/*/round-*/arbiter.md` | the arbiter |
-| `run.json`, `snapshot.json`, `subject.txt`, `roles.txt`, `assign.json`, `diff.patch`, `<instance>.packet.md`, receipts, `RECONCILED.md`, `usage.json`, `VERIFY.md`, `*.VERIFICATION.md` | `sdlc` only |
+| `run.json`, `snapshot.json`, `subject.txt`, `roles.txt`, `assign.json`, `diff.patch`, `<instance>.packet.md`, receipts, `RECONCILED.md`, `usage.json`, `HANDOFF.md`, `VERIFY.md`, `*.VERIFICATION.md` | `sdlc` only |
 | `FOLLOWUPS.md` | `sdlc reconcile` appends, the orchestrator marks triage, and `sdlc new-cycle` moves closed items to the archive |
 | spec files during drafting | the drafting agent that owns that file |
 | spec files after drafting | the orchestrator |
 | `tmp/` | `sdlc tmp` hands out directories, and `sdlc tmp --clean` removes them |
 | `review/` | `sdlc review-report`, except the Summary in `INDEX.md` |
 | `cycle.json`, `archive/` | `sdlc new-cycle` |
-| `BRIEF.md`, `HANDOFF.md`, `orientation/`, `DECISIONS.md`, `BLOCKED.md`, `pr/` | the orchestrator |
+| `BRIEF.md`, `orientation/`, `DECISIONS.md`, `BLOCKED.md`, `pr/` | the orchestrator |
 
 Frontmatter state changes go through `sdlc set` or `sdlc park`, never a
 hand edit.

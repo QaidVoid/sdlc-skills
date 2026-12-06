@@ -77,7 +77,7 @@ is COMPLETE.
    sentences: the overall state, the riskiest areas, and what to fix first.
    Write no praise. `sdlc status` treats the review as unfinished until the
    placeholder is gone.
-3. Run `$SDLC lint-prose .sdlc/review/INDEX.md` and fix every problem. Update `.sdlc/HANDOFF.md` and run `$SDLC tmp --clean`.
+3. Run `$SDLC lint-prose .sdlc/review/INDEX.md` and fix every problem. Run `$SDLC tmp --clean`.
 
 Then stop when `mode` is `review` or the user invoked this skill directly.
 Summarize the review for the user: the verdict, the confirmed findings by

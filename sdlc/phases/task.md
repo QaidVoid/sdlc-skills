@@ -114,5 +114,5 @@ On COMPLETE:
 3. If the builder reported a structural change the clean fix needs beyond
    this task, add a refactor task with a `CHANGES/` record, and make the
    affected queued tasks depend on it.
-4. Run `$SDLC set <task> status=clean`, update `.sdlc/HANDOFF.md`, and
-   return to `sdlc`. Never commit from this skill.
+4. Run `$SDLC set <task> status=clean` and return to `sdlc`. Never commit
+   from this skill.

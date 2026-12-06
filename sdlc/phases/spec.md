@@ -90,4 +90,4 @@ confirm by reading:
   record.
 - No task writes under `.sdlc/`.
 
-Update `.sdlc/HANDOFF.md`, then return to `sdlc`.
+Return to `sdlc`.

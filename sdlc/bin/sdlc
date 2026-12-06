@@ -3270,6 +3270,89 @@ def cmd_packet(args: argparse.Namespace) -> int:
     return 0
 
 
+def current_phase(root: Path, cfg: dict) -> tuple[str, str | None, str, list[str]]:
+    """Return the phase, its target, the next action, and the blocking problems, as status does."""
+    phases = repo_phases(root, cfg) if workspace_repos(cfg) else []
+    return workspace_phase(root, cfg, phases) if phases else decide(root, cfg)
+
+
+def handoff_template() -> str:
+    """Return the Handoff template of templates.md."""
+    doc = KIT / "references" / "templates.md"
+    match = re.search(r"^## \.sdlc/HANDOFF\.md$(.*?)^```markdown\n(.*?)\n```",
+                      doc.read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL)
+    if match is None:
+        raise Fail(f"{doc} has no Handoff template")
+    return match.group(2) + "\n"
+
+
+def latest_snapshot(root: Path) -> Path | None:
+    """Return the newest round directory under runs/ that holds a snapshot.json, if there is one."""
+    snapshots = list((root / STATE / "runs").glob("*/round-*/snapshot.json"))
+    return max(snapshots, key=lambda path: path.stat().st_mtime_ns).parent if snapshots else None
+
+
+def handoff_last(root: Path) -> list[str]:
+    """Return the lines that say what finished last: the round, its reports, open follow-ups."""
+    lines: list[str] = []
+    rnd = latest_snapshot(root)
+    if rnd is None:
+        lines.append("No round has a snapshot yet.")
+    else:
+        where = relpath(root, rnd)
+        lines.append(f"- run: `{rnd.parent.name}`, round {round_number(rnd)}, `{where}`")
+        verdicts = [rnd / name for name in ("RECONCILED.md", "OPEN.md")]
+        reports = sorted(path for path in rnd.glob("*.md")
+                        if path not in verdicts and not path.name.endswith(".packet.md"))
+        reports += sorted((rnd / "verify").glob("*.check.md"))
+        reports += [path for path in verdicts if path.is_file()]
+        lines.append("- reports: none yet" if not reports else "- reports:")
+        lines += [f"  - `{relpath(root, path)}`" for path in reports]
+    log = root / STATE / "FOLLOWUPS.md"
+    text = log.read_text(encoding="utf-8") if log.is_file() else ""
+    return lines + [f"- open follow-ups: {len(re.findall(r'(?m)^- \[ \] ', text))}"]
+
+
+def write_handoff(root: Path, notes: list[str]) -> Path:
+    """Render the handoff into .sdlc/HANDOFF.md: frontmatter, last action, next action, notes."""
+    raw, body = split_frontmatter(handoff_template())
+    meta: dict = yaml.safe_load(raw or "{}")
+    values = {"project_root": str(root), "kit": str(KIT), "date": datetime.now(timezone.utc).date()}
+    for key, value in meta.items():
+        if key in values:
+            meta[key] = values[key]
+        elif isinstance(value, str) and re.fullmatch(r"<.*>", value):
+            raise Fail(f"the Handoff template asks for {key}, which sdlc handoff does not fill")
+    phase, target, action, _ = current_phase(root, load_config(root))
+    bullets = [f"- {note}" for note in notes] or ["- none"]
+    sections = {"Last action": handoff_last(root), "Notes": bullets}
+    sections["Next action"] = [f"- phase: {phase}", *([f"- target: {target}"] if target else []),
+                               f"- next: {action}"]
+    parts = re.split(r"(?m)^## ", body)
+    out = [parts[0].strip()]
+    for part in parts[1:]:
+        title = part.partition("\n")[0]
+        if title not in sections:
+            raise Fail(f"the Handoff template has a section sdlc handoff cannot fill: {title}")
+        out.append(f"## {title}\n\n" + "\n".join(sections[title]))
+    path = root / STATE / "HANDOFF.md"
+    write_frontmatter(path, meta, "\n\n".join(out) + "\n")
+    return path
+
+
+def cmd_handoff(args: argparse.Namespace) -> int:
+    """Write the handoff for the next session from status, the last round, and the notes."""
+    root = find_root(args.root)
+    problems: list[str] = []
+    for number, note in enumerate(args.notes, 1):
+        problems += (prose_problems(note, None, f"--notes {number}") if note.strip()
+                     else [f"--notes {number} is empty"])
+    if problems:
+        raise Fail("\n".join(problems))
+    print(f"written: {relpath(root, write_handoff(root, args.notes))}")
+    return 0
+
+
 def cmd_check_report(args: argparse.Namespace) -> int:
     """Validate reports and print every problem found in each."""
     root = find_root(args.root)
@@ -4113,6 +4196,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("round", help="round directory")
     p.add_argument("instance",
                    help="a name from roles.txt, v-<instance>, builder, test-author, or arbiter")
+    p = add("handoff", cmd_handoff, "write the handoff for the next session")
+    p.add_argument("--notes", action="append", default=[], metavar="TEXT",
+                   help="one line the next session must know. Repeat it for each line")
     p = add("new-cycle", cmd_new_cycle, "archive finished work and start the next piece")
     p.add_argument("--mode", required=True, help=f"one of {', '.join(MODES)}")
     p.add_argument("--force", action="store_true", help="archive unfinished tasks too")

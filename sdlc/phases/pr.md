@@ -26,8 +26,7 @@ or create a pull request unless the user explicitly asks in this session.
 5. Run `$SDLC lint-prose` on the draft and fix every problem. Write it the
    way the PR example in `$KIT/references/style.md` reads.
 6. List the covered tasks and epics in the draft's frontmatter, so status
-   stops asking for this draft. Update `.sdlc/HANDOFF.md` and return to
-   `sdlc`.
+   stops asking for this draft. Return to `sdlc`.
 
 ## 2. Publish only on request
 

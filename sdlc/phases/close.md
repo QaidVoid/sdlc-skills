@@ -41,8 +41,7 @@ Skip this step when the epic status is already `closing`.
 
 ## 3. Act on the verdict
 
-- COMPLETE: run `$SDLC set <epic> status=done`, update
-  `.sdlc/HANDOFF.md`, and return to `sdlc`.
+- COMPLETE: run `$SDLC set <epic> status=done` and return to `sdlc`.
 - REWORK: do not edit code here. Write one fix task per open item group in
   the epic, `test_first: true` for behavior defects, with the finding in its
   goal. Record a `CHANGES/` record and return to `sdlc`. When those tasks

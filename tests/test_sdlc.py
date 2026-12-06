@@ -2323,6 +2323,63 @@ class Packet(unittest.TestCase):
         self.assertIn("- `diff.patch`\n", self.read(self.packet(close, "adversary")))
 
 
+class Handoff(unittest.TestCase):
+    """One command writes the handoff from status, the last round, and the notes."""
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_handoff_holds_the_notes_the_phase_and_the_last_round(self) -> None:
+        p = self.p
+        path = p.root / ".sdlc/HANDOFF.md"
+        out = p.sdlc("handoff", "--notes", "E01-T01 needs a decision on the cache")
+        self.assertEqual(out, "written: .sdlc/HANDOFF.md\n")
+        text = path.read_text()
+        date = datetime.now(timezone.utc).date().isoformat()
+        self.assertEqual(text.split("---\n")[1], "\n".join([
+            "schema: sdlc-handoff/2", f"project_root: {p.root}", f"kit: {KIT_DIR}",
+            f"date: {date}"]) + "\n")
+        self.assertRegex(text, r"(?m)^- phase: [a-z-]+$")
+        self.assertIn("No round has a snapshot yet.", text)
+        self.assertIn("## Notes\n\n- E01-T01 needs a decision on the cache\n", text)
+        self.assertNotRegex(text, r"<[^<>\n]+>")
+        rnd = p.start_task()
+        p.write("src/lib.py", "def feature_x():\n    return 1\n")
+        p.sdlc("snapshot", str(rnd))
+        p.clean_critic(rnd, "correctness")
+        p.sdlc("packet", str(rnd), "correctness")
+        p.write(".sdlc/FOLLOWUPS.md", "# Follow-ups\n\n"
+                "- [ ] T0001/correctness#F001 (minor) a name\n- [x] E01-T01 an old one\n")
+        out = p.sdlc("handoff", "--notes", "first", "--notes", "second")
+        self.assertEqual(out, "written: .sdlc/HANDOFF.md\n")
+        text = path.read_text()
+        run = rnd.parent.name
+        last = f".sdlc/runs/{run}/round-01"
+        self.assertIn("## Last action\n\n", text)
+        self.assertIn(f"- run: `{run}`, round 1, `{last}`\n", text)
+        self.assertIn(f"- reports:\n  - `{last}/correctness.md`\n", text)
+        self.assertIn("- open follow-ups: 1\n", text)
+        self.assertNotIn("packet.md", text)
+        self.assertIn("## Next action\n\n- phase: task\n- target: E01-T01\n- next: ", text)
+        self.assertIn("## Notes\n\n- first\n- second\n", text)
+        self.assertNotRegex(text, r"<[^<>\n]+>")
+        p.sdlc("handoff")
+        self.assertTrue(path.read_text().endswith("## Notes\n\n- none\n"))
+
+    def test_note_with_prose_problems_fails_and_leaves_the_handoff_alone(self) -> None:
+        p = self.p
+        path = p.root / ".sdlc/HANDOFF.md"
+        p.sdlc("handoff", "--notes", "keep this")
+        before = path.read_text()
+        out = p.sdlc("handoff", "--notes", "the cache \u2014 stale", "--notes", " ", code=2)
+        self.assertIn("--notes 1: replace the em dash with two sentences", out)
+        self.assertIn("--notes 2 is empty", out)
+        self.assertEqual(path.read_text(), before)
+
+
 class Install(unittest.TestCase):
     def test_pack_installs_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

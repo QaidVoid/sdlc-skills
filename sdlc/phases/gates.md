@@ -25,5 +25,4 @@ not when the code looks right.
    back to the full `test` key and the flaky check is skipped, and suggest a
    focused command to the user in the summary.
 
-Never edit `VERIFY.md` by hand. Update `.sdlc/HANDOFF.md`, then return to
-`sdlc`.
+Never edit `VERIFY.md` by hand. Return to `sdlc`.

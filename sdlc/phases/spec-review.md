@@ -55,5 +55,4 @@ other epics continue.
 
 ## 4. Advance
 
-On COMPLETE, run `$SDLC set <epic> status=clean`, update
-`.sdlc/HANDOFF.md`, and return to `sdlc`.
+On COMPLETE, run `$SDLC set <epic> status=clean` and return to `sdlc`.

@@ -65,5 +65,4 @@ Run `$SDLC lint-prose` on every file you wrote and fix every problem.
 Refresh the map when the user asks or when a later phase finds it wrong.
 Start a new `O` run and replace the directory.
 
-Update `.sdlc/HANDOFF.md`, then return to the skill that invoked this one,
-or to `sdlc`.
+Return to the skill that invoked this one, or to `sdlc`.

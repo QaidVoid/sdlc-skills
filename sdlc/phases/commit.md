@@ -23,5 +23,4 @@ work with open findings.
    subject and the reviewed files, sets the task to `committed`, and writes
    `VERIFICATION.md`. If it fails, report the problem to the user. Never
    rewrite history to fix it.
-5. Run `$SDLC tmp --clean`, update `.sdlc/HANDOFF.md`, and return to
-   `sdlc`.
+5. Run `$SDLC tmp --clean` and return to `sdlc`.

@@ -475,11 +475,16 @@ to fix first. Write no praise.
 
 ## .sdlc/HANDOFF.md
 
+`sdlc handoff` renders this template with the project root, the kit path,
+the date, the last round, the next action from status, and its `--notes`
+values. Never write the file by hand.
+
 ```markdown
 ---
 schema: sdlc-handoff/2
 project_root: <absolute path>
 kit: <absolute $KIT path>
+date: <date read from the machine>
 ---
 
 # Handoff

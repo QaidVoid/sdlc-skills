@@ -17,9 +17,9 @@ judgment calls it cannot.
 
 ## Paths
 
-- `$KIT` is the absolute path of this skill's directory. Resolve it once,
-  write it to `.sdlc/HANDOFF.md`, and pass it to every phase skill and
-  child.
+- `$KIT` is the absolute path of this skill's directory. Resolve it once
+  and pass it to every phase skill and child. `$SDLC handoff` records it in
+  `.sdlc/HANDOFF.md`.
 - `$SDLC` means `python3 $KIT/bin/sdlc`. It needs Python 3.11 or newer and
   PyYAML.
 - `$KIT/phases/<name>.md` holds each phase's procedure.
@@ -151,10 +151,12 @@ repository" at a workspace root, ask which one.
 
 ## 6. Handoff
 
-After every phase and every task, rewrite `.sdlc/HANDOFF.md` from
-`$KIT/references/templates.md`. Status carries the state. The handoff
-carries what status cannot know: the kit path, the last report paths, and
-notes for the next session.
+After every phase and every task, run
+`$SDLC handoff --notes "<what the next session must know>"`. It writes
+`.sdlc/HANDOFF.md` from the template in `$KIT/references/templates.md`.
+Status carries the state. The handoff carries what status cannot know: the
+kit path, the last report paths, and notes for the next session. The file
+is script written, so it needs no lint.
 
 ## 7. Write and talk like an engineer
 
@@ -169,8 +171,8 @@ Follow `$KIT/references/style.md` in every message and every file.
 - A few sentences need no headings or bullets. No praise, recap, or
   sign-off.
 - Run `$SDLC lint-prose <file>` on every Markdown file you write, such as the
-  brief, orientation, review, handoff, decisions, blocked entries, change
-  records, and PR drafts. Fix every problem it prints.
+  brief, orientation, review, decisions, blocked entries, change records,
+  and PR drafts. Fix every problem it prints.
 
 ## 8. Non-negotiable rules
 
