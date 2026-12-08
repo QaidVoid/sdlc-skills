@@ -2245,8 +2245,12 @@ class Round:
         self.baseline = sha256(snapshot.read_bytes()) if snapshot.is_file() else None
         self.files = {k: tuple(v) for k, v in (self.snap.get("files") or {}).items()}
         frozen = self.snap.get("settings")
-        self.settings = (frozen if isinstance(frozen, dict)
-                         else verdict_settings(self.cfg, self.kind))
+        if isinstance(frozen, dict):
+            self.settings = frozen
+        elif self.snap:
+            self.settings = {**verdict_settings(self.cfg), "rules": 1}
+        else:
+            self.settings = verdict_settings(self.cfg, self.kind)
         self.rules = int(self.settings.get("rules", 1))
         self.frozen_copies = self.rules >= 2 and self.kind in DOC_KINDS
         self._state: tuple[str, set[str]] | None = None

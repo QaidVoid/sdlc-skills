@@ -3318,6 +3318,22 @@ class Convergence(unittest.TestCase):
                       "counted as minor: no failure scenario or proof.",
                       (p.root / ".sdlc/FOLLOWUPS.md").read_text())
 
+    def test_a_round_snapshotted_before_settings_were_frozen_keeps_rules_one(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        snap = json.loads((rnd / "snapshot.json").read_text())
+        del snap["settings"]
+        (rnd / "snapshot.json").write_text(json.dumps(snap))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS", coverage=self.COVER,
+                 findings=[dict(self.FINDING, scenario=None)])
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "past the end"}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "REWORK")
+
     def test_rework_runs_the_owners_of_open_items_and_one_delta_reviewer(self) -> None:
         rnd2 = self.round_two()
         self.assertEqual((rnd2 / "roles.txt").read_text().split(), ["correctness"])
