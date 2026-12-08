@@ -37,7 +37,9 @@ with kind `critic`.
   change needs, dependency order, cross-story conflicts.
 
 A finding that says "unclear" without the exact line and a concrete rewrite
-in `fix` is not a finding.
+in `fix` is not a finding. The packet carries the document critic's bar
+from `$KIT/references/bar.md`: only critical findings block, and a design
+risk becomes an edge case in a story's test intent.
 
 ## 3. Verify, reconcile, refine
 
@@ -46,13 +48,17 @@ verifier model, with `$SDLC packet <round> v-<instance>` and the same
 one-line prompt. Run `$SDLC reconcile <round>`, and follow `loop.md`, which
 says which reports need a verifier.
 
-On REWORK, run `$SDLC new-round <run>`, edit the spec files yourself to
-resolve every open item in the previous round's `OPEN.md`, record the change
-in a `CHANGES/` record, then snapshot and critique again.
+On REWORK, run `$SDLC new-round <run>`, make the smallest edit to the spec
+files that resolves each open item in the previous round's `OPEN.md`, record
+the change in a `CHANGES/` record, then snapshot and critique again. Add no
+mechanism to answer a finding.
 
-On NEEDS_USER, the question is about intent. Set the epic to `blocked`, add
-its `BLOCKED.md` entry with the exact question, and return to `sdlc` so
-other epics continue.
+The round reads a frozen copy of the spec, so editing while critics run is
+safe, but the edit belongs to the next round.
+
+On NEEDS_USER, which only a BLOCKED report causes now, set the epic to
+`blocked`, add its `BLOCKED.md` entry with the exact question, and return to
+`sdlc` so other epics continue.
 
 ## 4. Advance
 

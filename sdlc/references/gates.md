@@ -201,7 +201,12 @@ named. A dependency in `[dependencies] deny` is `critical`.
 
 This is the single source for how code is built and judged. Other files
 point here. Every builder plans to it, and every critic reviews against it.
-A violation of the first four parts is a `major` finding, so it blocks.
+
+A violation blocks only when the critic can show what it costs: a scenario
+that produces a wrong result, a failing check, or a measurement. A
+violation of the first four parts with such a cost is `major`. Without one
+it is `minor` and goes to follow-ups. Taste, naming, and structure a critic
+would have chosen differently are never blocking by themselves.
 
 ### Fix the cause, not the symptom
 
@@ -221,7 +226,8 @@ external API, a platform rule, a non-goal in the brief, or a cost measured
 and written down. "Out of scope", "complex", or "would take longer" is not
 a constraint. The builder lists each limitation with its constraint in its
 report. A critic who sees a way to remove the limitation without giving up
-correctness, performance, or clarity reports it as a finding.
+correctness, performance, or clarity reports it as minor. It is major only
+when the limitation breaks an acceptance criterion.
 
 ### Design for the long term, and no further
 
@@ -254,11 +260,12 @@ a ceiling.
 - A target may be missed only with a floor proof. The proof is a profile
   showing where the time goes, plus a lower bound for that work, such as
   bytes moved over memory bandwidth or the minimum number of system calls.
-  "Fast enough" or "this is the limit" without that proof is a `major`
-  finding.
-- A concrete opportunity of 2x or more on a measured hot path, at no cost to
-  correctness or clarity, is a `major` finding. Smaller or speculative ideas
-  are `minor` and go to follow-ups.
+  A `bench` result that misses a target in the brief or `PERF.md`, without
+  that proof, is a `major` finding.
+- A concrete opportunity of 2x or more on a hot path that `bench` measures,
+  at no cost to correctness or clarity, is a `major` finding when the brief
+  sets a target the change misses. Otherwise, and for smaller or
+  speculative ideas, it is `minor` and goes to follow-ups.
 - Speed never excuses unclear code. Keep a fast path behind a clean
   interface, and state its measured gain.
 

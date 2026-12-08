@@ -151,20 +151,22 @@ schema: sdlc-roadmap/1
 
 ## .sdlc/research/DECISION.md
 
-Written by the orchestrator from the user's answer, never on its own.
+Written by the orchestrator. `decided_by` is `agent` when it took the
+recommendation, or `user` when the user chose. With `[research] decide =
+"user"` only `user` is accepted.
 
 ```markdown
 ---
 schema: sdlc-decision/1
 option: <option name from OPTIONS.md, or a list of names for a shortlist>
 mode: rewrite
-decided_by: user
+decided_by: agent
 decided: <date read from the machine>
 ---
 
 # Decision
 
-<The user's choice and reasons in their words, and the scope of phase 1.>
+<The choice and its reasons, and the scope of phase 1.>
 ```
 
 ## .sdlc/research/spikes/<name>.md

@@ -145,14 +145,19 @@ of computing those things themselves, so they cannot get them wrong.
 
 - `sdlc status` always knows the next step, so the agent never stalls.
 - Reversible choices are made and logged in `DECISIONS.md` instead of asked.
+  A question about intent gets an assumption the work proceeds on, written
+  to `QUESTIONS.md` for you to answer whenever you look.
 - Disputes go to the arbiter, not to you.
 - A blocked task is parked and work continues on everything that does not
   depend on it.
-- Only critical and major findings block. Minor issues and nits become
-  follow-ups, triaged once per epic.
+- Only critical and major findings block code, and only critical findings
+  block specs and dossiers. A blocking finding must show the failure it
+  causes. Minor issues and nits become follow-ups, triaged once per epic.
+- Review loops converge: later rounds check the fix, not the whole subject
+  again. See @converge.
 
-You are asked only for things that are truly yours to decide: confirming the
-gate commands once, questions about intent, and running the publish command yourself.
+The agent stops only for what cannot be undone: publishing, which you run
+yourself, deleting data, and a notary that is not running.
 
 = Installation
 
@@ -268,11 +273,10 @@ lifecycle:
 + All roles run in parallel. The orchestrator writes each child's inputs
   with `sdlc packet <round> <instance>` and gives the child a prompt of one
   line that names the packet file. Each child writes one report.
-+ A verifier checks every report with a finding that could block. In the
-  task, close, and spec-review fix loops, a report whose findings all sit
-  below `block_on` and that claims no fix needs no verifier: its findings
-  become follow-ups marked `unverified`. Research loops verify every
-  non-nit finding.
++ A verifier checks every report with a finding that could block. In fix
+  loops, a report whose findings all count below the blocking severities
+  and that claims no fix needs no verifier: its findings become follow-ups
+  marked `unverified`. Research loops verify critical and major findings.
 + `sdlc reconcile` validates everything, decides the verdict, and writes
   `RECONCILED.md` plus the short `OPEN.md` that children read.
 
@@ -299,7 +303,40 @@ There are seven kinds of run.
 
 A *research loop* settles what is true. It ends when every finding is
 confirmed, refuted, or turned into an open question. A *fix loop* changes
-the subject until no confirmed finding at a blocking severity remains.
+the subject until no confirmed finding at a blocking severity remains, or
+its rounds run out.
+
+== How loops converge <converge>
+
+A reviewer can always find one more thing to say. If every round asked a
+fresh panel to review the whole subject, the count of blocking findings
+would never reach zero, and in early versions of this pack it did not. One
+dossier review ran 21 rounds with a dozen new blocking findings in each.
+Each fix loop now asks less of every round than of the one before.
+
+- *The bar.* Every child's packet carries `references/bar.md`. The packet
+  is the whole bar. A finding blocks only for a problem it can show, and
+  CLEAN is the expected result of a good change.
+- *Show the failure.* A blocking finding carries a `scenario`, the input
+  and the wrong result it produces, or a `proof` command. Without one it
+  counts as minor. A verifier can lower a severity the scenario does not
+  earn.
+- *Review the fix, not the subject.* After critics have reported once, a
+  round spawns only the instances with open items plus one reviewer of the
+  delta. They re-check their items and read `delta.patch`. A new finding
+  outside the delta counts as minor, unless it is critical and proven.
+- *Documents are not code.* Spec and dossier reviews block on critical
+  findings only, for two rounds by default. A spec states behavior,
+  interfaces, and acceptance criteria. A design risk becomes an edge case
+  in a story's test intent, so code and tests settle it.
+- *Rounds end.* When the last round still has open items, the critical
+  ones park the work and the rest become follow-ups.
+- *Rethink after two misses.* When an item stays open for two rounds, the
+  next builder's packet names it and asks the builder to test the premise
+  behind the failed fixes first.
+
+Each snapshot freezes the rules version with `block_on` and `rounds_max`,
+so a kit upgrade never changes the verdict of an open round.
 
 == Verdicts
 
@@ -313,8 +350,8 @@ verdict and never overrides it.
   [`REWORK`], [A new round starts. A fresh builder, or the orchestrator for specs, fixes every open item.],
   [`RERUN`], [A report or receipt is missing or invalid. That role runs again with the validator's errors.],
   [`ARBITRATE`], [The arbiter rules on uncertain, repeated, or disputed findings, then reconcile runs again.],
-  [`NEEDS_USER`], [Only you can answer. The task or epic is parked and work continues elsewhere.],
-  [`BLOCKED`], [`rounds_max` was reached with open items. The subject is parked like `NEEDS_USER`.],
+  [`NEEDS_USER`], [A child reported BLOCKED because only you can supply something. The task or epic is parked and work continues elsewhere. An arbiter's question about intent no longer stops the round. It carries an assumption and goes to `QUESTIONS.md`.],
+  [`BLOCKED`], [The rounds ran out with a critical item or a failing gate still open. The subject is parked like `NEEDS_USER`. Other leftovers become follow-ups and the round completes.],
 )
 
 == Severities
@@ -329,7 +366,10 @@ verdict and never overrides it.
   [`info`], [Orientation scouts only. A verified structural fact.], [no],
 )
 
-`[review] block_on` decides which severities block.
+`[review] block_on` decides which severities block task and close runs, and
+`doc_block_on`, critical by default, decides it for spec and dossier
+reviews. A blocking finding without a `scenario` or `proof` counts as
+minor.
 
 == Roles
 
@@ -410,14 +450,21 @@ baseline and on every task. You can add your own, such as `lint`.
 [review]
 rounds_max = 3
 block_on = ["critical", "major"]
-close_critics = ["integration", "correctness", "design", "perf", "adversary"]
+doc_rounds_max = 2
+doc_block_on = ["critical"]
+close_critics = ["integration", "correctness", "adversary"]
 docs_critics = ["docs", "visual", "standards"]
 
 [review.task_critics]
-low = ["correctness", "tests", "standards", "design"]
-medium = ["correctness", "tests", "standards", "design", "perf", "integration", "adversary"]
-high = ["correctness", "security", "tests", "standards", "design", "perf", "integration", "adversary"]
+low = ["correctness", "tests"]
+medium = ["correctness", "tests", "design", "integration"]
+high = ["correctness", "security", "tests", "design", "integration", "adversary"]
 ```
+
+`perf` joins task and close critics whenever `bench` or `size` is set or
+`specs/PERF.md` exists, because without a measurement it has nothing to
+show. The first role of a tier also reviews the delta in each rework
+round.
 
 The task splitter gives every task a risk. `low` is a local, easily
 reverted change. `medium` adds behavior or changes a contract. `high`
@@ -484,8 +531,9 @@ warns when a critic model has no different verifier model.]
   [Section], [What it controls],
   [`mode`], [`research` explores a big decision and ends with your choice. `review` maps the repository, writes a deep review, and stops. `build` goes from the brief to specs. `audit` adds a deep review first and builds specs from its findings. `rewrite` is a migration to a new language or framework. It adds the migration and performance plans, parity tests, and the `parity` and `perf` critics. `quick` writes a one task spec with `sdlc quick` and skips the orientation, the spec review, and the close run.],
   [`[docs]`], [`site`: `none` or `vitepress`. With `vitepress`, the spec plans a documentation site. See @docs-site.],
-  [`[run]`], [`timeout_s` per command, `flaky_runs`, how often new tests rerun after implementation, `env_pass`, extra environment variables commands may see, and `confirm_commands`, which decides whether the configure phase asks you once to confirm `[commands]`.],
-  [`[harness]`], [`max_concurrent` agents at once and `max_depth` of nesting.],
+  [`[run]`], [`timeout_s` per command, `flaky_runs`, how often new tests rerun after implementation, `env_pass`, extra environment variables commands may see, and `confirm_commands`, which makes the configure phase ask you once to confirm `[commands]`. It is off by default, because the gates phase proves the commands on the base revision.],
+  [`[harness]`], [`max_concurrent` agents at once, `max_depth` of nesting, and `parallel_tasks`, how many tasks run at once in jj workspaces. See @parallel.],
+  [`[research]`], [`decide`: `agent`, the default, takes the dossier's recommendation and records it for you to overrule. `user` waits for your choice.],
   [`[workspace]`], [Only in a folder of repositories. `repos` lists them, largest first. `parallel` sets how many run at once. See @workspace.],
   [`[pr]`], [`cadence`: `none`, `per_task`, or `per_epic`. `publish`: the command the agent hands you to run. Agents never run it. `status` and `comments`: commands with `{url}` that fetch the pull request's state for `sdlc pr-status`.],
   [`[dependencies]`], [`deny` list, `allow` hints, and `add_prefixes`, the package-manager commands a builder may use.],
@@ -493,8 +541,9 @@ warns when a critic model has no different verifier model.]
 
 Only `[commands]`, `[dependencies]`, and `[run] env_pass` feed the config
 hash. Changing them invalidates in-flight reports and reruns the gates.
-Tuning anything else does not. Each snapshot freezes `block_on` and
-`rounds_max`, so a change reaches the next round, never an open one.
+Tuning anything else does not. Each snapshot freezes `block_on`,
+`rounds_max`, and the rules version, so a change reaches the next round,
+never an open one.
 
 Commands see `PATH`, `HOME`, the locale, and common toolchain variables
 such as `CARGO_HOME` and `GOPATH`, plus whatever `env_pass` names. A build
@@ -573,7 +622,8 @@ Some changes are too big to start on instinct: rewriting the Linux kernel or
 LLVM in Rust, replacing a core library, or splitting a monolith. They fail
 in two ways. They deliver no value worth the cost, or they are too large to
 finish. Research mode answers both questions with evidence before any code
-changes, and leaves the decision to you.
+changes. The agent takes the recommendation unless you set
+`[research] decide = "user"`.
 
 #say[Use the sdlc skill in research mode. Should we rewrite this codebase in
 Rust? Compare a full rewrite, replacing one subsystem at a time, and doing
@@ -600,11 +650,16 @@ nothing.]
   one representative module in a disposable checkout from `sdlc spike`. It
   measures the effort, the speed against the original, and how many
   existing tests pass. Estimates then rest on a measured rate, not a guess.
-+ *Dossier.* A `decision-architect` writes `OPTIONS.md` and `ROADMAP.md`.
++ *Dossier.* Three `decision-architect` agents each draft `OPTIONS.md`
+  and `ROADMAP.md`. A `decision-judge` scores them on a rubric written
+  beforehand, picks a base, and grafts the strongest parts of the others
+  into it.
 + *Attack.* The `skeptic`, `valuer`, and `adversary` critics review the
-  dossier as a fix loop, until nothing blocking remains.
-+ *Decide.* The agent shows you the options, the recommendation, and the
-  main risk, and asks you to choose. Your choice goes into `DECISION.md`.
+  dossier as a fix loop. Only critical findings block, for two rounds.
++ *Decide.* The agent takes the recommendation, records it in
+  `DECISION.md` and in `QUESTIONS.md` so you can overrule it, and goes on.
+  With `decide = "user"`, it shows you the options and waits for your
+  choice instead.
 
 == The dossier
 
@@ -647,12 +702,13 @@ something users notice.]
 
 == After the decision
 
-When you choose an option, the agent runs `sdlc new-cycle` with the mode
-for phase 1, usually `rewrite` or `build`, and writes its brief from the
-roadmap. The research stays in `.sdlc/research/` across cycles. After each
-later cycle, the agent checks the roadmap's exit and kill criteria with you
-before the next phase starts. Choosing to do nothing is a valid result:
-the dossier records why.
+When the request covers the work too, the agent runs `sdlc new-cycle` with
+the mode for phase 1, usually `rewrite` or `build`, and writes its brief
+from the roadmap. The research stays in `.sdlc/research/` across cycles.
+After each later cycle, the agent checks the roadmap's exit and kill
+criteria, records the result, and starts the next phase unless a kill
+criterion fired. Choosing to do nothing is a valid result: the dossier
+records why.
 
 = Workflows
 
@@ -1046,6 +1102,31 @@ which cites every repository's review.
 agents. Raise the harness's own limit to `parallel` times that, such as
 `[agents] max_running` in kage, or the repositories wait on each other.]
 
+== Run tasks in parallel <parallel>
+
+With jj, tasks run side by side. `[harness] parallel_tasks`, 3 in a new
+config, sets how many. Status reports the `tasks` phase and lists the
+tasks that may run now: their dependencies are committed and their scopes
+do not overlap any running task. The orchestrator gives each one its own
+task orchestrator, which starts the run with
+`sdlc new-run T --task <id> --workspace`. That creates a jj workspace in
+`.sdlc/ws/<task>/`, where the test author, the builder, and the gate
+commands work.
+
+`sdlc record-commit` lands each commit on the project's line, one task at
+a time under a lock, and removes the workspace. A task whose files the line
+changed since it started is refused with the rebase command, and its review
+runs again on the new base. The close run reviews the epic as a whole, so
+cross-task breakage is still caught.
+
+The task splitter shapes tasks for this. Edits to shared files, such as a
+module registry or a manifest, go in one early scaffold task the others
+depend on. A new workspace builds from cold, so slow builds may want a
+shared cache directory in `[commands]`. With git, tasks run one at a time.
+
+When several epics wait for spec review, status lists them all and the
+orchestrator reviews them at once.
+
 == Large repositories and monorepos
 
 - Snapshots record the base revision and hash only what changed. On LLVM,
@@ -1153,15 +1234,15 @@ action.
   [`status`], [Print the phase, target, next action, the `doc:` line of the phase, the target round's progress as `run:`, `gates:`, `reports:`, `verifiers:`, and `verdict:`, `confirm: yes` in the configure phase, spec problems, warnings, and the task table.],
   [`config-sha`], [Print the config hash that reports carry.],
   [`base`], [Print the clean revision a task or epic starts from. Refuses a dirty working copy.],
-  [`new-run KIND`], [Create the next run with `round-01`. `--task` for `T`. `--epic` for `S` and `X`. `--slug`, `--subject` for `R`. `--since REV` for `R` and `O`: the subject is the files changed since that revision.],
+  [`new-run KIND`], [Create the next run with `round-01`. `--task` for `T`, with `--workspace` to run it in its own jj workspace. `--epic` for `S` and `X`. `--slug`, `--subject` for `R`. `--since REV` for `R` and `O`: the subject is the files changed since that revision.],
   [`new-round RUN`], [Open the next round after `REWORK`. `--reopen` also allows it after a failed commit gate, a park, or a config change.],
-  [`snapshot ROUND`], [Freeze the round and print the baseline hash and the roles to spawn. In task and close runs it copies every subject file into the round and, from round 2, writes `delta.patch`.],
+  [`snapshot ROUND`], [Freeze the round and print the baseline hash and the roles to spawn. In task, close, spec, and dossier runs it copies every subject file into the round and, from round 2, writes `delta.patch`. After critics have reported once, it spawns only the instances with open items plus one delta reviewer.],
   [`packet ROUND INSTANCE`], [Write the packet file of one child of a round. The child's prompt is one line that names it.],
   [`freeze FILE PATHS`], [Hash test files. With `--check`, report any that changed.],
   [`run OUT KEY`], [Run a `[commands]` key and write logs and receipts. `--filter`, `--repeat N`. `--dep CMD` adds a dependency. Under the notary, the notary runs it.],
   [`gates`], [Run every gate key on the base revision and write `VERIFY.md`.],
-  [`check-report FILES`], [Validate reports and print every problem in each.],
-  [`reconcile ROUND`], [Validate the round, decide the verdict, write `RECONCILED.md` and the short `OPEN.md`, and append follow-ups.],
+  [`check-report FILES`], [Validate reports and print every problem in each. Quotes frontmatter values that start with a backtick, which YAML cannot read bare.],
+  [`reconcile ROUND`], [Validate the round, decide the verdict, write `RECONCILED.md` and the short `OPEN.md`, and append follow-ups and assumed questions. `--drop INSTANCE` goes on without an instance that failed twice.],
   [`usage [ROUND] [INSTANCE]`], [Record one spawn's tokens with `--in N --out N --cache-read N`, or print a round's totals, or the cycle's totals per run kind and role.],
   [`review-report ROUNDS`], [Render the final rounds of one or more completed review runs into `.sdlc/review/`, with a copy in each run's `FINAL/`.],
   [`new-cycle --mode MODE`], [Archive the finished cycle and start the next piece of work. `--force` archives unfinished tasks too. A cycle that committed code keeps the orientation and marks it stale.],
@@ -1175,7 +1256,7 @@ action.
   [`tmp [NAME]`], [Print a fresh scratch directory under `.sdlc/tmp/`. `--clean` removes them all.],
   [`lint-prose FILES`], [Check Markdown files against the writing rules in `style.md`.],
   [`check-commit TASK`], [Run the commit gate and print the exact commit command on success.],
-  [`record-commit TASK`], [Verify the new commit against the review, mark the task committed, and write `VERIFICATION.md`.],
+  [`record-commit TASK`], [Verify the new commit against the review, mark the task committed, and write `VERIFICATION.md`. For a task in a workspace, land the commit on the project's line first and remove the workspace.],
   [`check-install DIR`], [Verify an installed pack.],
   [`notary [DIRS]`], [Serve signed runs to sandboxed agents. Run it yourself, outside the sandbox. `--sandbox` names the runner wrapper. `--forget` stops requiring signatures. See @notary.],
 )
@@ -1186,6 +1267,10 @@ action.
   columns: (1.15fr, 1fr),
   [Message], [Meaning and fix],
   [`working copy has changes ... Set them aside first`], [A task must start clean. Commit or stash your own work, or let the agent park the previous task.],
+  [`the project's line changed ... since this task started`], [Another task landed changes to the same files. Run the printed rebase in the workspace and review the task again.],
+  [`parallel tasks need jj workspaces`], [Set `parallel_tasks = 1` with git, or use jj.],
+  [`a NEEDS_USER ruling needs assume`], [The arbiter must name the reversible choice the run proceeds on.],
+  [`counted as minor`], [In `FOLLOWUPS.md`: the finding had no scenario or proof, or it was new and outside the change since the last round. It does not block.],
   [`quote does not match ... The quote is at line N`], [The line number is off. Use the line the validator names.],
   [`... changed after the snapshot`], [A file changed after `snapshot`. Edits belong to the next round.],
   [`coverage.paths misses subject files`], [The critic did not cover every changed file. It must read and list them.],
@@ -1236,10 +1321,12 @@ action.
   [`orientation/`], [the agent], [The verified repository map: `INDEX.md`, journeys, risks, one file per module, and `stale.json` after `sdlc new-cycle` marked the map stale for a revision.],
   [`review/`], [script, the agent], [The latest deep review: `INDEX.md` plus one file per area.],
   [`cycle.json`], [script], [The cycle number and the first free epic id.],
-  [`research/`], [script, the agent], [Research mode: `evidence/`, `spikes/`, `OPTIONS.md`, `ROADMAP.md`, and your `DECISION.md`. Kept across cycles.],
+  [`research/`], [script, the agent], [Research mode: `evidence/`, `spikes/`, the arena's `candidates/`, `OPTIONS.md`, `ROADMAP.md`, and `DECISION.md`. Kept across cycles.],
   [`archive/NNN/`], [script], [Finished cycles moved aside by `sdlc new-cycle`.],
   [`VERIFY.md`], [script], [Baseline gate results, with advisory and blocking keys.],
   [`DECISIONS.md`], [the agent], [Choices made without asking.],
+  [`QUESTIONS.md`], [script, the agent], [Questions the run went past, each with the assumption it proceeds on. Mark one `- [x]` when you answer it.],
+  [`ws/<task>/`], [script], [A parallel task's jj workspace, removed when the task lands.],
   [`FOLLOWUPS.md`], [script, the agent], [Non-blocking findings and their triage.],
   [`BLOCKED.md`], [the agent], [Parked work and what it needs.],
   [`gates/`], [script], [Baseline logs and receipts.],
@@ -1254,6 +1341,7 @@ action.
 The shared contracts live in the `sdlc` skill directory:
 
 - `references/loop.md`: the round lifecycle and how verdicts are decided.
+- `references/bar.md`: the bar every child is held to, copied into packets.
 - `references/schema.md`: every report field the validator checks.
 - `references/roles.md`: the role catalog, model groups, and contracts.
 - `references/gates.md`: VCS rules, gates, the commit gate, dependency

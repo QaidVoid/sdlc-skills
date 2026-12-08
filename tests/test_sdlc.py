@@ -96,7 +96,15 @@ class Project:
                          ('test = []', "test = \"sh -c 'test ! -f .sdlc/FAIL && test ! -f FAIL'\""),
                          ('verify = []', 'verify = "true"'),
                          ('test_focused = ""', 'test_focused = "grep -q {filter} src/lib.py"'),
-                         ('add_prefixes = [', 'add_prefixes = ["true add", ')):
+                         ('add_prefixes = [', 'add_prefixes = ["true add", '),
+                         # The suite was written against these wider panels.
+                         ('low = ["correctness", "tests"]',
+                          'low = ["correctness", "tests", "standards", "design"]'),
+                         ('parallel_tasks = 3', 'parallel_tasks = 1'),
+                         ('close_critics = ["integration", "correctness", "adversary"]',
+                          'close_critics = ["integration", "correctness", "design", "perf", '
+                          '"adversary"]')):
+            assert old in config, old
             config = config.replace(old, new)
         (self.root / ".sdlc/config.toml").write_text(config)
         self.write(".sdlc/BRIEF.md", "---\nschema: sdlc-brief/2\n---\n\n# Need\n\nA feature.\n")
@@ -156,6 +164,9 @@ class Project:
         if kind == "builder":
             data["approach"] = "Return `1` from `feature_x`. It fits the existing module."
         data.update(fields)
+        for finding in data.get("findings") or []:
+            if finding.get("severity") in ("critical", "major") and "proof" not in finding:
+                finding.setdefault("scenario", "Calling it with the cited input returns the wrong value.")
         if kind == "verifier":
             path = round_dir / "verify" / f"{name or role[2:]}.check.md"
         else:
@@ -1554,7 +1565,13 @@ schema: sdlc-roadmap/1
         self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
         self.assertEqual(self.phase(), "decide")
         decision = "---\nschema: sdlc-decision/1\noption: Replace one module at a time\nmode: rewrite\ndecided_by: agent\n---\n\n# Decision\n\nStart with the lexer.\n"
+        self.assertIn("decided_by: agent", p.sdlc("status"))
+        p.write(".sdlc/research/DECISION.md", decision.replace("agent", "nobody"))
+        self.assertIn("decided_by must be user or agent", p.sdlc("status"))
         p.write(".sdlc/research/DECISION.md", decision)
+        self.assertEqual(self.phase(), "done")
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('decide = "agent"', 'decide = "user"'))
         self.assertIn("decided_by must be user", p.sdlc("status"))
         p.write(".sdlc/research/DECISION.md", decision.replace("agent", "user"))
         out = p.sdlc("status")
@@ -1826,12 +1843,21 @@ class ConfirmCommands(unittest.TestCase):
                              for line in text.splitlines())
         config.write_text(text + "\n")
 
-    def test_the_default_prints_yes(self) -> None:
+    def test_the_default_prints_no(self) -> None:
         p = self.p
         self.blank_commands()
-        self.assertIs(tomllib.loads(TEMPLATE.read_text())["run"]["confirm_commands"], True)
+        self.assertIs(tomllib.loads(TEMPLATE.read_text())["run"]["confirm_commands"], False)
         out = p.sdlc("status")
         self.assertEqual(p.field(out, "phase"), "configure")
+        self.assertEqual(p.field(out, "confirm"), "no")
+
+    def test_true_prints_yes_and_asks_once(self) -> None:
+        p = self.p
+        self.blank_commands()
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace("confirm_commands = false",
+                                                      "confirm_commands = true"))
+        out = p.sdlc("status")
         self.assertEqual(p.field(out, "confirm"), "yes")
         self.assertTrue(p.field(out, "next").endswith(" and confirm once"))
 
@@ -1839,8 +1865,6 @@ class ConfirmCommands(unittest.TestCase):
         p = self.p
         self.blank_commands()
         config = p.root / ".sdlc/config.toml"
-        config.write_text(config.read_text().replace("confirm_commands = true",
-                                                      "confirm_commands = false"))
         out = p.sdlc("status")
         self.assertEqual(p.field(out, "phase"), "configure")
         self.assertEqual(p.field(out, "confirm"), "no")
@@ -2428,7 +2452,7 @@ class Packet(unittest.TestCase):
         return path.read_text()
 
     def read(self, text: str) -> str:
-        return text.split("\n## Read\n")[1].split("\n## Standard\n")[0]
+        return text.split("\n## Read\n")[1].split("\n## Bar\n")[0]
 
     def copied(self, text: str, doc: str, title: str, level: int = 2) -> None:
         for line in source_lines(doc, title, level):
@@ -2446,7 +2470,7 @@ class Packet(unittest.TestCase):
         path = rnd / "correctness.packet.md"
         text = self.packet(rnd, "correctness")
         self.assertEqual(self.headings(text), [
-            "# Packet", "## You are", "## Read", "## Standard", "## Report contract",
+            "# Packet", "## You are", "## Read", "## Bar", "## Standard", "## Report contract",
             "## Style", "## Safety"])
         run = rnd.parent.name
         snapshot = hashlib.sha256((rnd / "snapshot.json").read_bytes()).hexdigest()
@@ -2487,7 +2511,7 @@ class Packet(unittest.TestCase):
                      "Never stop, kill, or signal a process you did not start",
                      "never read another agent session's files"):
             self.assertIn(rule, safety)
-        self.assertLess(path.stat().st_size, 12_000)
+        self.assertLess(path.stat().st_size, 16_000)
 
     def test_builder_packet_includes_the_dependency_policy(self) -> None:
         p = self.p
@@ -2643,7 +2667,8 @@ class Packet(unittest.TestCase):
         self.assertIn("- `checks/mutate-1.log`\n", tests)
         self.assertNotIn("mutate-1.log", self.read(self.packet(rnd, "correctness")))
         self.assertIn("- `.sdlc/gates/lint-1.log`", self.read(self.packet(rnd, "standards")))
-        self.assertNotIn(".sdlc/gates", self.read(self.packet(rnd, "design")))
+        self.assertIn("- `.sdlc/gates/lint-1.log`", self.read(self.packet(rnd, "design")))
+        self.assertNotIn(".sdlc/gates", self.read(self.packet(rnd, "tests")))
         supply = self.packet(rnd, "supply")
         self.assertIn("- `deps/dependency-1.receipt.json`\n", self.read(supply))
         self.assertIn("### Dependency policy\n", supply)
@@ -2851,13 +2876,25 @@ class OpenItems(unittest.TestCase):
         self.assertEqual((rnd / "OPEN.md").read_text(), self.expected(
             rnd, "ARBITRATE", "## Needs arbitration", "", "| key | reason |", "| --- | --- |",
             "| correctness#F001 | verifier is unsure |", ""))
+        arbiter = p.report(rnd, "arbiter", "arbiter", "COMPLETE",
+                           rulings=[{"key": "correctness#F001", "ruling": "NEEDS_USER",
+                                     "reason": "Is the empty list valid input?"}])
+        self.assertIn("a NEEDS_USER ruling needs assume",
+                      p.sdlc("check-report", str(arbiter), code=1))
         p.report(rnd, "arbiter", "arbiter", "COMPLETE",
                  rulings=[{"key": "correctness#F001", "ruling": "NEEDS_USER",
-                           "reason": "Is the empty list valid input?"}])
-        p.sdlc("reconcile", str(rnd))
-        self.assertEqual((rnd / "OPEN.md").read_text(), self.expected(
-            rnd, "NEEDS_USER", "## Needs the user", "",
-            "- `correctness#F001`: Is the empty list valid input?", ""))
+                           "reason": "Is the empty list valid input?",
+                           "assume": "Treat the empty list as valid and return 0."}])
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "REWORK")
+        data = yaml.safe_load((rnd / "RECONCILED.md").read_text().split("---\n")[1])
+        self.assertEqual([(i["key"], i["fix"], i["upheld"]) for i in data["open"]],
+                         [("correctness#F001", "Treat the empty list as valid and return 0.", True)])
+        self.assertEqual((p.root / ".sdlc/QUESTIONS.md").read_text(), "\n".join([
+            "# Questions", "",
+            f"- [ ] {rnd.parent.name}/correctness#F001: Is the empty list valid input? "
+            "Assumed: Treat the empty list as valid and return 0.", ""]))
+        self.assertIn("questions: 1 open", p.sdlc("status"))
         p.report(rnd, "v-correctness", "verifier", "BLOCKED", notes="Needs the spec.")
         p.sdlc("reconcile", str(rnd))
         text = (rnd / "OPEN.md").read_text()
@@ -2875,8 +2912,7 @@ class OpenItems(unittest.TestCase):
         out = p.sdlc("reconcile", str(rnd))
         self.assertEqual(p.field(out, "verdict"), "RERUN")
         self.assertEqual((rnd / "OPEN.md").read_text(), self.expected(
-            rnd, "RERUN", "## Missing", "", "- `pipewright`", "- `toolsmith`", "- `warden`",
-            "- `v-cartographer`", "",
+            rnd, "RERUN", "## Missing", "", "- `pipewright`", "- `toolsmith`", "- `warden`", "",
             "## Unverified", "", "| key | severity | ref | claim |", "| --- | --- | --- | --- |",
             "| cartographer#F001 | info | src/lib.py:1 | entry point |", ""))
 
@@ -3203,26 +3239,378 @@ class MinorFindings(unittest.TestCase):
         self.assertIn(f"- [ ] {rnd.parent.name}/{critics[0]}#F001 (minor, unverified) story lacks "
                       f"an owner at {story}:6\n", self.followups())
 
-    def test_a_research_loop_still_needs_the_verifier_for_a_minor_finding(self) -> None:
+    def test_a_research_loop_verifies_major_findings_and_leaves_minor_ones_unverified(self) -> None:
         p = self.p
         rnd = p.root / p.field(p.sdlc("new-run", "E"), "round")
         p.sdlc("snapshot", str(rnd))
         cover = {"paths": ["."], "dimensions": ["d"]}
         finding = dict(self.MINOR, claim="base returns 0", ref="src/lib.py:2", quote="return 0")
         p.report(rnd, "prior-art", "researcher", "COMPLETE", coverage=cover, findings=[finding])
-        for role in ("surveyor", "demand", "valuer", "skeptic"):
+        p.report(rnd, "valuer", "researcher", "COMPLETE", coverage=cover,
+                 findings=[dict(finding, severity="major")])
+        for role in ("surveyor", "demand", "skeptic"):
             p.report(rnd, role, "researcher", "COMPLETE", coverage=cover, findings=[])
         out = p.sdlc("reconcile", str(rnd))
         self.assertEqual(p.field(out, "verdict"), "RERUN")
-        self.assertEqual(p.field(out, "missing"), "v-prior-art")
-        stray = p.report(rnd, "v-prior-art", "verifier", "COMPLETE", verdicts=[])
-        self.assertIn("verdicts missing for: F001", p.sdlc("check-report", str(stray), code=1))
-        p.report(rnd, "v-prior-art", "verifier", "COMPLETE",
+        self.assertEqual(p.field(out, "missing"), "v-valuer")
+        p.report(rnd, "v-valuer", "verifier", "COMPLETE",
                  verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "line 2 returns 0"}])
         self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
         data = yaml.safe_load((rnd / "RECONCILED.md").read_text().split("---\n")[1])
         self.assertEqual([(i["key"], i["state"]) for i in data["results"]],
-                         [("prior-art#F001", "confirmed")])
+                         [("prior-art#F001", "unverified"), ("valuer#F001", "confirmed")])
+
+
+class Convergence(unittest.TestCase):
+    """Rules 2: blocking findings must show a failure, rework rounds judge only the change, and a
+    run that runs out of rounds parks only for a critical item."""
+
+    FINDING = OpenItems.FINDING
+    COVER = OpenItems.COVER
+    FIXED = DeltaPatch.FIXED
+    SPARE = {"id": "F002", "severity": "major", "claim": "spare is a magic number",
+             "ref": "src/spare.py:1", "quote": "spare = 1", "impact": "i", "fix": "f"}
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def data(self, rnd: Path) -> dict:
+        return yaml.safe_load((rnd / "RECONCILED.md").read_text().split("---\n")[1])
+
+    def round_two(self) -> Path:
+        """Return round 2 of a task whose round 1 left correctness#F001 open, with the fix made."""
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.write("src/spare.py", "spare = 1\n")
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS", findings=[self.FINDING],
+                 coverage=self.COVER)
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "past the end"}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "REWORK")
+        rnd2 = p.root / p.field(p.sdlc("new-round", str(rnd.parent)), "round")
+        p.write("src/lib.py", self.FIXED)
+        p.report(rnd2, "builder", "builder", "COMPLETE", changed=["src/lib.py"],
+                 responses=[{"key": "correctness#F001", "action": "fixed", "note": "returns 1"}])
+        p.sdlc("snapshot", str(rnd2))
+        p.gate(rnd2)
+        return rnd2
+
+    def test_a_blocking_finding_without_a_scenario_counts_as_minor(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS", coverage=self.COVER,
+                 findings=[dict(self.FINDING, scenario=None)])
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "COMPLETE")
+        self.assertFalse((rnd / "verify").exists())
+        self.assertIn("(minor, unverified) index out of range at src/lib.py:6. Note: major "
+                      "counted as minor: no failure scenario or proof.",
+                      (p.root / ".sdlc/FOLLOWUPS.md").read_text())
+
+    def test_rework_runs_the_owners_of_open_items_and_one_delta_reviewer(self) -> None:
+        rnd2 = self.round_two()
+        self.assertEqual((rnd2 / "roles.txt").read_text().split(), ["correctness"])
+        text = self.p.sdlc("packet", str(rnd2), "correctness")
+        packet = (rnd2 / "correctness.packet.md").read_text()
+        self.assertIn("### Rework critic", packet)
+        self.assertNotIn("### Critic\n", packet)
+        self.assertTrue(text)
+
+    def test_a_new_finding_outside_the_delta_does_not_block(self) -> None:
+        p = self.p
+        rnd2 = self.round_two()
+        p.report(rnd2, "correctness", "critic", "FINDINGS", coverage=self.COVER,
+                 findings=[self.SPARE], previous=[{"id": "F001", "status": "fixed"}])
+        p.report(rnd2, "v-correctness", "verifier", "COMPLETE", verdicts=[],
+                 fixes=[{"id": "F001", "verdict": "FIXED", "reason": "returns 1"}])
+        out = p.sdlc("reconcile", str(rnd2))
+        self.assertEqual(p.field(out, "verdict"), "COMPLETE")
+        self.assertEqual([i["note"] for i in self.data(rnd2)["followups"]],
+                         ["major counted as minor: new, and outside the change since the last round"])
+
+    def test_a_new_finding_in_the_delta_blocks_and_a_proven_critical_blocks_anywhere(self) -> None:
+        p = self.p
+        rnd2 = self.round_two()
+        inside = dict(self.FINDING, id="F003", claim="returns a constant", ref="src/lib.py:6",
+                      quote="return 1")
+        proven = dict(self.SPARE, id="F004", severity="critical",
+                      proof={"command": "cat src/spare.py", "output": "spare = 1"})
+        p.report(rnd2, "correctness", "critic", "FINDINGS", coverage=self.COVER,
+                 findings=[inside, proven], previous=[{"id": "F001", "status": "fixed"}])
+        p.report(rnd2, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F003", "verdict": "CONFIRMED", "reason": "seen"},
+                           {"id": "F004", "verdict": "CONFIRMED", "reason": "seen"}],
+                 fixes=[{"id": "F001", "verdict": "FIXED", "reason": "returns 1"}])
+        out = p.sdlc("reconcile", str(rnd2))
+        self.assertEqual(p.field(out, "verdict"), "REWORK")
+        self.assertEqual(p.field(out, "open"), "correctness#F003, correctness#F004")
+
+    def test_a_verifier_may_lower_a_severity_but_never_raise_it(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS", coverage=self.COVER,
+                 findings=[self.FINDING])
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        raised = p.report(rnd, "v-correctness", "verifier", "COMPLETE", verdicts=[
+            {"id": "F001", "verdict": "CONFIRMED", "reason": "seen", "severity": "critical"}])
+        self.assertIn("severity may only lower the finding's major",
+                      p.sdlc("check-report", str(raised), code=1))
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE", verdicts=[
+            {"id": "F001", "verdict": "CONFIRMED", "reason": "rare input", "severity": "minor"}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+        self.assertEqual([i["severity"] for i in self.data(rnd)["followups"]], ["minor"])
+
+    def test_the_last_round_turns_majors_into_followups_and_parks_on_a_critical(self) -> None:
+        p = self.p
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace("rounds_max = 3", "rounds_max = 1"))
+        rnd = p.build_round_one(buggy=True)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        p.report(rnd, "correctness", "critic", "FINDINGS", coverage=self.COVER,
+                 findings=[self.FINDING])
+        for role in ("tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        p.report(rnd, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "past the end"}])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+        self.assertEqual([i["note"] for i in self.data(rnd)["followups"]],
+                         ["still open when rounds ran out (1)"])
+        p.report(rnd, "correctness", "critic", "FINDINGS", coverage=self.COVER,
+                 findings=[dict(self.FINDING, severity="critical")])
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "BLOCKED")
+
+    def test_reconcile_drop_goes_on_without_an_instance(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.sdlc("snapshot", str(rnd))
+        p.gate(rnd)
+        for role in ("correctness", "tests", "standards"):
+            p.clean_critic(rnd, role)
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "missing"), "design")
+        self.assertIn("not instances of this round: nobody",
+                      p.sdlc("reconcile", str(rnd), "--drop", "nobody", code=2))
+        out = p.sdlc("reconcile", str(rnd), "--drop", "design")
+        self.assertEqual(p.field(out, "verdict"), "COMPLETE")
+        self.assertEqual((rnd / "dropped.txt").read_text(), "design\n")
+
+    def test_check_report_quotes_values_that_start_with_a_backtick(self) -> None:
+        p = self.p
+        rnd = p.build_round_one(buggy=False)
+        p.sdlc("snapshot", str(rnd))
+        path = p.clean_critic(rnd, "correctness")
+        text = path.read_text().replace("notes: done", "notes: `feature_x` is fine")
+        path.write_text(text)
+        out = p.sdlc("check-report", str(path))
+        self.assertIn("quoted 1 values that start with a backtick", out)
+        self.assertIn("notes: '`feature_x` is fine'", path.read_text())
+
+    def test_a_builder_packet_names_keys_open_for_two_rounds(self) -> None:
+        p = self.p
+        rnd2 = self.round_two()
+        p.report(rnd2, "correctness", "critic", "FINDINGS", coverage=self.COVER,
+                 findings=[dict(self.FINDING, quote="return 1")],
+                 previous=[{"id": "F001", "status": "open"}])
+        p.report(rnd2, "v-correctness", "verifier", "COMPLETE",
+                 verdicts=[{"id": "F001", "verdict": "CONFIRMED", "reason": "still"}])
+        p.report(rnd2, "arbiter", "arbiter", "COMPLETE", rulings=[
+            {"key": "correctness#F001", "ruling": "UPHELD", "reason": "r", "fix": "return 1"}])
+        out = p.sdlc("reconcile", str(rnd2))
+        self.assertEqual(p.field(out, "verdict"), "REWORK", out)
+        rnd3 = p.root / p.field(p.sdlc("new-round", str(rnd2.parent)), "round")
+        p.sdlc("packet", str(rnd3), "builder")
+        self.assertIn("- open for two rounds, so test the premise first: correctness#F001",
+                      (rnd3 / "builder.packet.md").read_text())
+
+    def test_perf_joins_when_something_is_measured(self) -> None:
+        p = self.p
+        config = p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace('bench = ""', 'bench = "true"'))
+        rnd = p.build_round_one(buggy=False)
+        p.sdlc("snapshot", str(rnd))
+        self.assertIn("perf", (rnd / "roles.txt").read_text().split())
+
+
+class DocumentReview(unittest.TestCase):
+    """Spec and dossier reviews read frozen copies and block on critical findings only."""
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def test_a_spec_round_reads_its_frozen_copy_and_a_major_does_not_block(self) -> None:
+        p = self.p
+        p.spec()
+        rnd = p.root / p.field(p.sdlc("new-run", "S", "--epic", "E01"), "round")
+        p.sdlc("snapshot", str(rnd))
+        story = ".sdlc/specs/E01-core/STORY-01-feature.md"
+        self.assertTrue((rnd / "files" / story).is_file())
+        original = (p.root / story).read_text()
+        p.write(story, original.replace("feature_x returns 1", "feature_x returns 2"))
+        finding = {"id": "F001", "severity": "major", "claim": "the criterion names no input",
+                   "ref": f"{story}:10", "quote": "AC-01: feature_x returns 1.",
+                   "impact": "i", "fix": "f", "scenario": "Two builders pick different inputs."}
+        cover = {"paths": ["."], "dimensions": ["d"]}
+        report = p.report(rnd, "spec-logic", "critic", "FINDINGS", findings=[finding],
+                          coverage=cover)
+        self.assertIn("PASS", p.sdlc("check-report", str(report)))
+        for role in ("spec-coverage", "spec-testability", "spec-consistency"):
+            p.clean_critic(rnd, role)
+        packet = p.sdlc("packet", str(rnd), "spec-logic")
+        self.assertTrue(packet)
+        self.assertIn("### Document critic", (rnd / "spec-logic.packet.md").read_text())
+        out = p.sdlc("reconcile", str(rnd))
+        self.assertEqual(p.field(out, "verdict"), "COMPLETE")
+        snapshot = json.loads((rnd / "snapshot.json").read_text())
+        self.assertEqual(snapshot["settings"], {"rules": 2, "block_on": ["critical"],
+                                                "rounds_max": 2})
+
+
+class ParallelTasks(unittest.TestCase):
+    """With jj, tasks whose scopes do not overlap run at once in workspaces and land in turn."""
+
+    COVER = OpenItems.COVER
+
+    def setUp(self) -> None:
+        self.p = Project("jj")
+        config = self.p.root / ".sdlc/config.toml"
+        config.write_text(config.read_text().replace("parallel_tasks = 1", "parallel_tasks = 2"))
+
+    def tearDown(self) -> None:
+        self.p.close()
+
+    def task(self, number: int, scope: str, test: str) -> str:
+        return (TASK.replace("E01-T01", f"E01-T0{number}").replace("test_first: true", "test_first: false")
+                .replace("- src/\n", f"- {scope}\n").replace("- tests/\n", f"- {test}\n"))
+
+    def setup_tasks(self) -> None:
+        p = self.p
+        p.spec(self.task(1, "src/lib.py", "tests/one.txt"))
+        p.write(".sdlc/specs/E01-core/TASK-02-other.md", self.task(2, "src/other.py", "tests/two.txt"))
+        p.write(".sdlc/specs/E01-core/TASK-03-clash.md", self.task(3, "src/", "tests/three.txt"))
+        p.sdlc("set", "E01", "status=clean")
+        p.sdlc("gates")
+        p.sdlc("set", "E01", f"base_rev={p.sdlc('base').strip()}")
+
+    def run_task(self, number: int, path: str, text: str) -> str:
+        """Build, review, and commit one task inside its workspace. Returns record-commit output."""
+        p = self.p
+        tid = f"E01-T0{number}"
+        out = p.sdlc("new-run", "T", "--task", tid, "--workspace")
+        self.assertEqual(p.field(out, "workspace"), f".sdlc/ws/{tid}")
+        rnd = p.root / p.field(out, "round")
+        work = p.root / ".sdlc/ws" / tid
+        (work / path).parent.mkdir(parents=True, exist_ok=True)
+        (work / path).write_text(text)
+        p.sdlc("set", tid, "status=implementing")
+        p.report(rnd, "builder", "builder", "COMPLETE", changed=[path])
+        p.sdlc("snapshot", str(rnd))
+        self.assertEqual((rnd / "subject.txt").read_text(), f"{path}\n")
+        for key in ("build", "test", "verify"):
+            p.sdlc("run", str(rnd / "checks"), key)
+        for role in ("correctness", "tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+        p.sdlc("set", tid, "status=clean")
+        gate = p.sdlc("check-commit", tid)
+        command = p.field(gate, "commit")
+        self.assertTrue(command.startswith(f"cd {work} && jj commit -m "), command)
+        subprocess.run(command, shell=True, check=True, env=p.env, capture_output=True)
+        return p.sdlc("record-commit", tid)
+
+    def test_disjoint_tasks_run_at_once_and_land_in_turn(self) -> None:
+        p = self.p
+        self.setup_tasks()
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "phase"), "tasks")
+        self.assertEqual(p.field(out, "target"), "E01-T01, E01-T02")
+        p.sdlc("new-run", "T", "--task", "E01-T02", "--workspace")
+        p.sdlc("set", "E01-T02", "status=implementing")
+        self.run_task(1, "src/lib.py", "def base():\n    return 1\n")
+        self.assertEqual((p.root / "src/lib.py").read_text(), "def base():\n    return 1\n")
+        self.assertFalse((p.root / ".sdlc/ws/E01-T01").exists())
+        out = p.sdlc("status")
+        self.assertEqual(p.field(out, "target"), "E01-T02")
+        self.assertIn("Running: E01-T02", p.field(out, "next"))
+        run = sorted((p.root / ".sdlc/runs").glob("T*-e01-t02"))[-1]
+        work = p.root / ".sdlc/ws/E01-T02"
+        (work / "src/other.py").write_text("other = 2\n")
+        rnd = run / "round-01"
+        p.report(rnd, "builder", "builder", "COMPLETE", changed=["src/other.py"])
+        p.sdlc("snapshot", str(rnd))
+        for key in ("build", "test", "verify"):
+            p.sdlc("run", str(rnd / "checks"), key)
+        for role in ("correctness", "tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        self.assertEqual(p.field(p.sdlc("reconcile", str(rnd)), "verdict"), "COMPLETE")
+        p.sdlc("set", "E01-T02", "status=clean")
+        command = p.field(p.sdlc("check-commit", "E01-T02"), "commit")
+        subprocess.run(command, shell=True, check=True, env=p.env, capture_output=True)
+        out = p.sdlc("record-commit", "E01-T02")
+        self.assertIn("committed: ", out)
+        self.assertEqual((p.root / "src/other.py").read_text(), "other = 2\n")
+        self.assertEqual((p.root / "src/lib.py").read_text(), "def base():\n    return 1\n")
+        log = p.sh("jj", "log", "-r", "::@-", "--no-graph", "-T", 'description.first_line() ++ "\\n"').stdout
+        self.assertEqual(log.splitlines()[:3], ["feat(core): add feature function"] * 2 + ["chore: initial"])
+        self.assertEqual(p.field(p.sdlc("status"), "target"), "E01-T03")
+
+    def test_overlapping_scopes_wait_and_git_runs_one_at_a_time(self) -> None:
+        p = self.p
+        self.setup_tasks()
+        task = p.root / ".sdlc/specs/E01-core/TASK-02-other.md"
+        task.write_text(task.read_text().replace("- src/other.py", "- src/lib.py"))
+        self.assertEqual(p.field(p.sdlc("status"), "target"), "E01-T01")
+        git = Project("git")
+        try:
+            config = git.root / ".sdlc/config.toml"
+            config.write_text(config.read_text().replace("parallel_tasks = 1", "parallel_tasks = 2"))
+            git.spec()
+            git.sdlc("set", "E01", "status=clean")
+            git.sdlc("gates")
+            self.assertEqual(git.field(git.sdlc("status"), "phase"), "task")
+            self.assertIn("parallel tasks need jj workspaces",
+                          git.sdlc("new-run", "T", "--task", "E01-T01", "--workspace", code=2))
+        finally:
+            git.close()
+
+    def test_a_commit_whose_files_moved_on_the_line_is_refused(self) -> None:
+        p = self.p
+        self.setup_tasks()
+        p.sdlc("new-run", "T", "--task", "E01-T02", "--workspace")
+        (p.root / ".sdlc/ws/E01-T02/src/lib.py").write_text("clash = 1\n")
+        task = p.root / ".sdlc/specs/E01-core/TASK-02-other.md"
+        task.write_text(task.read_text().replace("- src/other.py", "- src/"))
+        p.sdlc("set", "E01-T02", "status=implementing")
+        rnd = sorted((p.root / ".sdlc/runs").glob("T*-e01-t02"))[-1] / "round-01"
+        p.report(rnd, "builder", "builder", "COMPLETE", changed=["src/lib.py"])
+        p.sdlc("snapshot", str(rnd))
+        for key in ("build", "test", "verify"):
+            p.sdlc("run", str(rnd / "checks"), key)
+        for role in ("correctness", "tests", "standards", "design"):
+            p.clean_critic(rnd, role)
+        p.sdlc("reconcile", str(rnd))
+        p.sdlc("set", "E01-T02", "status=clean")
+        command = p.field(p.sdlc("check-commit", "E01-T02"), "commit")
+        self.run_task(1, "src/lib.py", "def base():\n    return 1\n")
+        subprocess.run(command, shell=True, check=True, env=p.env, capture_output=True)
+        out = p.sdlc("record-commit", "E01-T02", code=1)
+        self.assertIn("the project's line changed src/lib.py since this task started", out)
 
 
 class PrStatus(unittest.TestCase):

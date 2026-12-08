@@ -67,6 +67,7 @@ findings:
     quote: "let end = start + len;"
     impact: <why it matters here>
     fix: <concrete change>
+    scenario: <the input or state, and the wrong result it produces>
     proof: {command: <one line>, output: <what it prints>}
 coverage:
   paths: [src/parse.rs, src/lexer/]
@@ -85,8 +86,9 @@ previous:
 | `nit` | Style or wording. Never verified, never blocks, goes to follow-ups. |
 | `info` | Scouts only. A structural fact, verified like a finding. |
 
-`[review] block_on` decides which severities block a fix loop. The default
-is critical and major.
+`[review] block_on` decides which severities block a task or close run, by
+default critical and major. `[review] doc_block_on` does the same for spec
+and dossier reviews, by default critical only.
 
 Rules the validator enforces:
 
@@ -102,6 +104,12 @@ Rules the validator enforces:
   consecutive lines. When the quote is elsewhere, the validator prints the
   right line number.
 - `impact` and `fix` are required except for `info`.
+- `scenario` is the concrete input or state and the wrong result it
+  produces, traced through the cited lines. In a fix loop, a finding at a
+  blocking severity with neither `scenario` nor `proof` counts as minor.
+  From round 2, a new blocking finding that cites no line within three
+  lines of `delta.patch` also counts as minor, unless it is critical with a
+  proof. `RECONCILED.md` notes each finding counted this way.
 - `proof` is optional. It holds a `command` and its `output` that demonstrate
   the finding. The verifier runs the command from the project root and
   compares the output before confirming. The command is one line of at most
@@ -128,6 +136,10 @@ verdicts:
     reason: <why>
     ref: src/parse.rs:30
     quote: "if len == 0 { return Ok(()) }"
+  - id: F004
+    verdict: CONFIRMED
+    severity: minor
+    reason: <why the impact is smaller than claimed>
 fixes:
   - {id: F003, verdict: FIXED, reason: <what changed>}
 ```
@@ -138,9 +150,11 @@ fixes:
   citation-checked.
 - One `fixes` entry per `previous` item the critic marked `fixed`. Verdict is
   `FIXED` or `NOT_FIXED`.
-- In a task, close, or spec review run, only a finding at a severity in
-  `[review] block_on` or a claimed fix needs a verifier, and other run kinds
-  verify every non-nit finding.
+- `severity` is optional. It lowers the finding to the severity its
+  scenario earns, and never raises it.
+- In a fix loop, only a finding that counts at a blocking severity or a
+  claimed fix needs a verifier. Research runs verify critical and major
+  findings only. The rest stay `unverified`.
 
 ## Arbiter
 
@@ -158,6 +172,9 @@ rulings:
   Keys are `<instance>#<id>` or `test#<path>`.
 - Ruling is `UPHELD`, `DISMISSED`, or `NEEDS_USER`. UPHELD in a fix loop
   needs `fix`. A key that has been upheld is not arbitrated again.
+- NEEDS_USER in a fix loop needs `assume`, the reversible choice the run
+  proceeds with. Reconcile treats it as UPHELD with that fix and records the
+  question in `.sdlc/QUESTIONS.md`.
 
 ## Builder
 

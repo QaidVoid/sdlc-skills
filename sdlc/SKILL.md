@@ -5,7 +5,8 @@ description: >
   project, asks `sdlc status` for the phase, and runs orientation, optional
   deep review, specs, spec review, gates, test-first tasks with parallel
   critics and independent verifiers, commits, epic close, and local PR
-  drafts. Runs autonomously until done, blocked, or publishing. Use for the
+  drafts. Runs autonomously until done: it never waits on a reversible
+  question, and records each assumption for the user instead. Use for the
   whole workflow or to resume one.
 ---
 
@@ -39,16 +40,17 @@ judgment calls it cannot.
 
 | Phase | Action |
 | --- | --- |
-| `brief` | Write the user's request into `.sdlc/BRIEF.md`, then set `mode` in `config.toml`. Use `research` to decide whether or how to make a big change. Use `review` for a review with no changes, which needs no brief. Use `audit` for a review followed by fixes. Use `rewrite` for a reimplementation in a new language or framework. Use `quick` for a change small enough for one task, with no orientation, spec review, or close run. Use `build` for everything else. Set `[docs] site` to `vitepress` when the user wants a documentation website. Ask only what you cannot infer. |
+| `brief` | Write the user's request into `.sdlc/BRIEF.md`, then set `mode` in `config.toml`. Use `research` to decide whether or how to make a big change. Use `review` for a review with no changes, which needs no brief. Use `audit` for a review followed by fixes. Use `rewrite` for a reimplementation in a new language or framework. Use `quick` for a change small enough for one task, with no orientation, spec review, or close run. Use `build` for everything else. Set `[docs] site` to `vitepress` when the user wants a documentation website. Infer what the request leaves out, and record each inference in `QUESTIONS.md`. |
 | `orient` | Invoke `sdlc-orient`. |
-| `configure` | Fill `[commands]` from the Commands section of `orientation/INDEX.md`. With `[docs] site = "vitepress"`, add the `docs` and `docs_verify` keys from `$KIT/references/docs-site.md`. Show the commands to the user. Ask once for confirmation when status prints `confirm: yes`. Skip the question when the user supplied them. |
+| `configure` | Fill `[commands]` from the Commands section of `orientation/INDEX.md`. With `[docs] site = "vitepress"`, add the `docs` and `docs_verify` keys from `$KIT/references/docs-site.md`. The gates phase proves them on the base revision, so continue without asking. Ask once only when status prints `confirm: yes`. |
 | `review` | Invoke `sdlc-review`. |
-| `explore`, `dossier`, `dossier-review`, `decide` | Invoke `sdlc-research`. Never choose the option yourself. |
+| `explore`, `dossier`, `dossier-review`, `decide` | Invoke `sdlc-research`. In `decide`, take the recommendation unless `[research] decide = "user"`. |
 | `quick` | Run `$SDLC quick --subject "<commit subject>"`. It writes the one task spec from the brief. |
 | `spec` | Invoke `sdlc-spec`. When status lists problems, fix them in the spec files. |
-| `spec-review` | Invoke `sdlc-spec-review` for the target epic. |
+| `spec-review` | Invoke `sdlc-spec-review` for the target epic. When status lists several epics, review them at once, one agent per epic that invokes `sdlc-spec-review` for it. |
 | `gates` | Invoke `sdlc-gates`. |
 | `task` | Invoke `sdlc-task` for the target task. |
+| `tasks` | Parallel tasks. See section 3a. |
 | `commit` | Invoke `sdlc-commit` for the target task. |
 | `close` | Invoke `sdlc-close` for the target epic. |
 | `pr` | Invoke `sdlc-pr` for the target. |
@@ -56,7 +58,7 @@ judgment calls it cannot.
 | `retro` | Run `$SDLC retro`, then spawn one `retro-author` that writes `.sdlc/retro/RETRO.md` from `retro/DATA.md`, `FOLLOWUPS.md`, `DECISIONS.md`, and `BLOCKED.md`. |
 | `repos` | A workspace: run its repositories. See section 3. |
 | `blocked` | Report `.sdlc/BLOCKED.md` to the user and stop. |
-| `done` | Run `$SDLC tmp --clean` and `$SDLC usage`, and report the usage totals. Summarize the commits, open follow-ups, decisions, and the retro in `.sdlc/retro/RETRO.md` for the user. In review mode, summarize `.sdlc/review/INDEX.md` and change nothing. |
+| `done` | Run `$SDLC tmp --clean` and `$SDLC usage`, and report the usage totals. Summarize the commits, open follow-ups, decisions, the open questions in `QUESTIONS.md` with the assumption each one runs on, and the retro in `.sdlc/retro/RETRO.md` for the user. In review mode, summarize `.sdlc/review/INDEX.md` and change nothing. |
 
 ## 2. Continue after a phase ends
 
@@ -121,14 +123,52 @@ If the user names one repository while the working directory is a
 workspace root, run that repository's cycle only. If a request says "this
 repository" at a workspace root, ask which one.
 
+## 3a. Parallel tasks
+
+With jj and `[harness] parallel_tasks` above 1, status reports `tasks` and
+lists the tasks to run together. Some already run in a workspace. The rest
+may start, because their dependencies are committed and their scopes
+overlap no running task.
+
+1. For each target without a live task orchestrator of yours, spawn one on
+   the `orchestrator` model. Its prompt names the project root, `$KIT`, the
+   task id, and these rules:
+   - invoke `sdlc-task` for the task, starting the run with
+     `$SDLC new-run T --task <id> --workspace`, then `sdlc-commit` for it,
+   - stop when the task is committed or parked, and report the outcome in a
+     few lines.
+2. When one finishes, run `$SDLC status` again and start what it lists.
+3. A task orchestrator never runs `$SDLC status` to choose work. It works on
+   its own task only.
+
+Each workspace lives in `.sdlc/ws/<task>/`. `sdlc record-commit` lands the
+commit on the project's line, one task at a time, and removes the
+workspace. A task whose files the line changed since it started is refused
+with the command that rebases it, and its review runs again. Each task
+orchestrator runs up to `[harness] max_concurrent` agents, so the harness
+must allow `parallel_tasks` times that many.
+
 ## 4. Run autonomously
 
-- Continue from phase to phase without asking for approval. Stop only for
-  `blocked`, `done`, a publishing request, or a question only the user can
-  answer.
-- Decide reversible questions yourself and log each in `DECISIONS.md`. Ask
-  only when a wrong guess is irreversible, would waste an epic, or the
-  user's intent is ambiguous. Batch questions, at most four at a time.
+The user supervises after the fact. A wrong reversible choice costs one
+change record. A question costs the whole run its momentum.
+
+- Continue from phase to phase without asking for approval, and never end
+  your turn while status says anything but `done` or `blocked`. When the
+  context fills up, write the handoff and keep going.
+- Never ask a question about reversible work. Make the choice that is
+  cheapest to undo, log it in `DECISIONS.md`, and add one line to
+  `.sdlc/QUESTIONS.md`: the question and the assumption the work proceeds
+  on. When the user answers one, mark it `- [x]`, and if the answer
+  contradicts the assumption, write a change record and reopen the affected
+  tasks.
+- When running something can settle a choice, run it. Use a spike or a
+  throwaway script under `$SDLC tmp` instead of a question.
+- Stop only for what cannot be undone: publishing, deleting data, a
+  project-level entry in `BLOCKED.md`, or the notary being down.
+- When two fixes for the same open item have failed, the premise they share
+  is wrong. The builder packet names those keys. Make sure the next builder
+  tests the premise before another fix.
 - A parked task or epic never stops the project. Park a task with
   `$SDLC park <task>`, which sets its work aside and records how to restore
   it. Park an epic with `$SDLC set <epic> status=blocked`. Write the entry in
@@ -152,6 +192,10 @@ repository" at a workspace root, ask which one.
   Never nest deeper than `[harness] max_depth`.
 - A fresh agent for every builder, test author, critic, verifier, and
   arbiter. Never reuse a child's context across tasks or rounds.
+- `$SDLC status` prints how long each missing report has waited since its
+  packet was written. When a child has been silent far longer than its
+  siblings took, and the harness shows it is not working, replace it with a
+  fresh one on the same packet.
 - After each child of a round returns, run
   `$SDLC usage <round> <instance> --in N --out N --cache-read N` with the
   counts the harness reports. Record 0 for a count the harness does not

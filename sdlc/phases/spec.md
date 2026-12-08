@@ -19,13 +19,22 @@ commit messages. Write the underlying fact instead.
 2. In build mode, every acceptance item in the brief needs an owner. In
    audit mode, every confirmed finding with a blocking severity needs an
    owner, and every other confirmed finding is owned or explicitly deferred.
-3. If intent is ambiguous in a way that changes what gets built, ask the
-   user at most four sharp questions. Otherwise decide and log it in
-   `DECISIONS.md`.
+3. Never stop to ask. When intent is ambiguous in a way that changes what
+   gets built, take the reading that is cheapest to undo, log it in
+   `DECISIONS.md`, and add the question with your assumption to
+   `.sdlc/QUESTIONS.md`. The user answers when they look, and an answer
+   that contradicts the assumption becomes a change record.
 4. Write `.sdlc/specs/CHANGES/C<NNNN>-<slug>.md` with the accepted, rejected,
    and deferred items and their source before any spec file.
 
 ## 2. Draft in parallel at real seams
+
+A spec says what must become true and how a test sees it: behavior,
+interfaces, and acceptance criteria. It never designs the mechanism, such
+as an algorithm, a locking scheme, or a buffer protocol. The builder
+designs that, and tests and critics check it in code, where it can be run.
+A mechanism written in prose cannot be tested, so reviews of it never
+settle. Write a design risk as an edge case in the story's test intent.
 
 Use `$KIT/references/templates.md` for every file. Spawn agents in parallel
 only where their output paths are disjoint, on the `author` model from
@@ -66,6 +75,11 @@ output paths, the template, and the engineering standard in `gates.md`.
    - `test_first`, true unless the task changes no behavior.
    - `depends_on`: only tasks whose output this task needs. Leave
      independent tasks independent.
+
+   Shape the tasks for parallel work. Independent tasks whose `Files in
+   scope` do not overlap run at the same time. Put edits to shared files,
+   such as a module registry, a router, or a manifest, in one early
+   scaffold task the others depend on, instead of in every task.
 
    Plan for the long term. When the clean design needs existing code
    reshaped first, make that a refactor task the others depend on, instead

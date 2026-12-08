@@ -43,8 +43,9 @@ size = ""
 
 [run]
 timeout_s = 1800
-# Ask the user to confirm [commands] once, in the configure phase.
-confirm_commands = true
+# Ask the user to confirm [commands] once, in the configure phase. The gates
+# phase already proves them on the base revision, so the default is no.
+confirm_commands = false
 # Commands see PATH, HOME, locale, and common toolchain variables only. Name
 # any other variable they need here. Globs work, such as "NPM_*". Values of
 # passed variables that look secret are masked in logs.
@@ -53,16 +54,23 @@ env_pass = []
 flaky_runs = 3
 
 [review]
+# Rounds and blocking severities for task and close runs. When the rounds run
+# out, open critical items park the work and the rest go to FOLLOWUPS.md.
 rounds_max = 3
-# Severities that block a fix loop. Others go to FOLLOWUPS.md.
 block_on = ["critical", "major"]
+# The same for spec and dossier reviews. A document is cheap to change, and a
+# design in prose never stops yielding findings, so only critical blocks.
+doc_rounds_max = 2
+doc_block_on = ["critical"]
 scouts = ["cartographer", "pipewright", "toolsmith", "warden"]
 researchers = ["atlas", "bugcatcher", "sentinel", "racewatch", "errorkeeper", "apiguard", "testprobe", "perfwatch", "supply"]
 # Research mode: explorers gather evidence, decision critics attack the dossier.
 explorers = ["surveyor", "prior-art", "demand", "valuer", "skeptic"]
 decision_critics = ["skeptic", "valuer", "adversary"]
 spec_critics = ["spec-logic", "spec-coverage", "spec-testability", "spec-consistency"]
-close_critics = ["integration", "correctness", "design", "perf", "adversary"]
+close_critics = ["integration", "correctness", "adversary"]
+# perf joins task and close critics whenever bench or size is set or
+# specs/PERF.md exists.
 # Added to task and close critics when a changed path matches manifest_globs.
 conditional_critics = ["supply"]
 manifest_globs = ["Cargo.toml", "Cargo.lock", "package.json", "package-lock.json", "bun.lock", "bun.lockb", "pnpm-lock.yaml", "yarn.lock", "go.mod", "go.sum", "pyproject.toml", "uv.lock", "poetry.lock", "requirements*.txt", "Gemfile", "Gemfile.lock", "pom.xml", "build.gradle*"]
@@ -71,15 +79,17 @@ manifest_globs = ["Cargo.toml", "Cargo.lock", "package.json", "package-lock.json
 docs_critics = ["docs", "visual", "standards"]
 
 [review.task_critics]
-low = ["correctness", "tests", "standards", "design"]
-medium = ["correctness", "tests", "standards", "design", "perf", "integration", "adversary"]
-high = ["correctness", "security", "tests", "standards", "design", "perf", "integration", "adversary"]
+# The first role also reviews the delta in every rework round.
+low = ["correctness", "tests"]
+medium = ["correctness", "tests", "design", "integration"]
+high = ["correctness", "security", "tests", "design", "integration", "adversary"]
 
 [models]
 # Harness model ids. Each group takes one id or a list. Empty uses the
 # harness default.
 # critic, adversary: a list is an ensemble. Every role in the group runs
-#   once per model, so three models triple critic and verifier cost.
+#   once per model in the first round, so three models triple its cost.
+#   Rework rounds use the instances with open items only.
 # verifier: a pool. Each report is verified by the first listed model that
 #   differs from the model that wrote it.
 # builder, test_author, arbiter: a list rotates by round, so a rework round
@@ -102,6 +112,17 @@ orchestrator = ""
 [harness]
 max_concurrent = 6
 max_depth = 2
+# Tasks that run at once, each in its own jj workspace under .sdlc/ws/. Tasks
+# run together only when their dependencies are committed and their scopes do
+# not overlap. With git, or 1, tasks run one at a time in the project root.
+# A new workspace builds from cold, so point build caches at a shared
+# directory in [commands] when builds are slow.
+parallel_tasks = 3
+
+[research]
+# Who makes the research decision. "agent" takes the dossier's recommendation
+# and records it in QUESTIONS.md for you to overrule. "user" waits for you.
+decide = "agent"
 
 [pr]
 # none | per_task | per_epic. Cadence decides when drafts are written.

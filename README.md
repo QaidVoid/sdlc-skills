@@ -40,9 +40,11 @@ typst compile docs/guide.typ
 ## Quickstart
 
 Invoke the `sdlc` skill in the project with your request. It runs
-`sdlc init`, writes the brief, maps the repository, proposes the gate
-commands once for confirmation, and then keeps going until the work is done
-or only you can unblock it.
+`sdlc init`, writes the brief, maps the repository, derives the gate
+commands, and keeps going until the work is done. It never waits on a
+reversible question. Each assumption it makes goes to `.sdlc/QUESTIONS.md`
+for you to answer whenever you look. With jj, independent tasks run at
+once in their own workspaces.
 
 You can also invoke a phase skill directly. `sdlc-review` on its own runs a
 full review in review mode and stops: it writes `.sdlc/review/`, an index
@@ -82,13 +84,25 @@ in `.sdlc/tmp/`: agents and commands never write to `/tmp`.
 - `sdlc handoff --notes "..."` writes `.sdlc/HANDOFF.md` from status after
   every phase and task. The file is script written, so it needs no lint.
 - `sdlc status` prints the target round's progress: `run:`, `gates:`,
-  `reports:`, `verifiers:`, `verdict:`. In the configure phase it prints
-  `confirm: yes` when it should ask you once about the gate commands.
-  `[run] confirm_commands = false` skips the question.
+  `reports:`, `verifiers:`, `verdict:`, and how long each missing report
+  has been waiting. It counts the open questions in `.sdlc/QUESTIONS.md`.
+  `[run] confirm_commands = true` makes the configure phase ask you once
+  about the gate commands.
 - `sdlc reconcile` writes `OPEN.md` beside `RECONCILED.md`, the short list
-  of open items that children read instead of the full verdict.
+  of open items that children read instead of the full verdict. An
+  arbiter's question about intent goes to `QUESTIONS.md` with the
+  assumption the run proceeds on. `--drop <instance>` goes on without an
+  instance that failed twice.
 - `sdlc snapshot` copies the subject files into the round and, from
-  round 2, writes `delta.patch`, the change since the previous round.
+  round 2, writes `delta.patch`, the change since the previous round. Spec
+  and dossier reviews get the same frozen copies. After critics have
+  reported once, it spawns only the instances with open items plus one
+  delta reviewer.
+- `sdlc packet` puts the review bar from `sdlc/references/bar.md` in every
+  child's packet.
+- `sdlc new-run T --task <id> --workspace` runs a task in its own jj
+  workspace, and `sdlc record-commit` lands it. Status lists the tasks that
+  may run at once under `[harness] parallel_tasks`.
 - `sdlc new-cycle` keeps `orientation/` when the cycle committed code and
   writes `orientation/stale.json`, so `sdlc new-run O --since <rev>`
   refreshes only the files the changes touched.
@@ -165,8 +179,14 @@ action.
   to make a large change, such as rewriting a big project, before any work
   starts. Explorers gather verified evidence, spikes port one representative
   module to measure the real cost, and every option is compared against
-  doing nothing. A phased roadmap has exit and kill criteria, critics attack
-  the plan, and the user decides.
+  doing nothing. Three architects draft the plan and a judge grafts the
+  best parts. A phased roadmap has exit and kill criteria, and critics
+  attack the plan. The agent takes the recommendation unless
+  `[research] decide = "user"`.
+- **Converging reviews.** A blocking finding must show its failure with a
+  `scenario` or a `proof`. Rework rounds review the fix and its delta, not
+  the whole subject again. Specs and dossiers block on critical findings
+  only. When rounds run out, only critical items park the work.
 - **Migrations.** `rewrite` mode covers a new language or framework, such
   as Go to Rust or GPUI to egui. A migration plan maps every observable
   behavior of the original to a fate, and `status` blocks until each one is

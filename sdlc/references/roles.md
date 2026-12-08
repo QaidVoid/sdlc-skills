@@ -42,7 +42,7 @@ and the validator checks it.
 | adversary | adversary |
 | verifier | every `v-<role>` |
 | arbiter | arbiter |
-| author | spec authors, `perf-architect`, `migration-architect`, `docs-architect`, `decision-architect`, `retro-author` |
+| author | spec authors, `perf-architect`, `migration-architect`, `docs-architect`, `decision-architect`, `decision-judge`, `retro-author` |
 | prototyper | prototyper |
 | orchestrator | the repository orchestrators a workspace spawns |
 
@@ -89,6 +89,7 @@ and `adversary` act as critics of the dossier.
 | `skeptic` | Why each option would fail: scope, interop, ecosystem gaps, upstream churn, licensing, and capacity. Proposes kill criteria. |
 | `prototyper` | A spike that ports one representative module in a disposable checkout and measures effort, speed, and parity. Writes `research/spikes/<name>.md`. |
 | `decision-architect` | `research/OPTIONS.md` and `research/ROADMAP.md`: every option against doing nothing, a recommendation, and phases that each deliver value on their own. |
+| `decision-judge` | Scores the arena's candidate dossiers on the rubric, picks a base, grafts the strongest parts of the others, and writes `research/OPTIONS.md` and `research/ROADMAP.md`. |
 
 ## Spec authors
 
@@ -111,7 +112,7 @@ Kind `critic`, run kind `S`.
 
 | Role | Dimensions |
 | --- | --- |
-| `spec-logic` | Contradictions, ambiguity, behavior that cannot happen, plans that patch symptoms instead of causes. |
+| `spec-logic` | Contradictions, criteria two careful builders would build differently, behavior that cannot happen, plans that patch symptoms instead of causes. |
 | `spec-coverage` | Every source finding and acceptance id has an owner. |
 | `spec-testability` | Every criterion is observable through a command or test, every test_first task has an Interface the tests can use, and every performance target is measured by `bench`. |
 | `spec-consistency` | Naming, paths, links, task scope, dependency order, cross-story conflicts. |
@@ -129,7 +130,7 @@ are spawned. Critics run in parallel against the same snapshot.
 | `security` | Input trust, secrets, authorization, unsafe calls. |
 | `tests` | Each covered criterion is proven, edge cases are tested, tests fail without the change, no flaky or order-dependent tests. Reads the mutation log when present. |
 | `standards` | The code rules in the engineering standard, and no new diagnostics in changed files from advisory commands. |
-| `design` | Root cause fixed rather than patched, every claimed limitation earned, fit with the existing architecture, no duplication, no speculative abstraction. In rewrite mode, target idioms per the translation map instead of the source's habits. |
+| `design` | Root cause fixed rather than patched, every claimed limitation earned, fit with the existing architecture, no duplication, no speculative abstraction, the code rules, and no new diagnostics from advisory commands. In rewrite mode, target idioms per the translation map instead of the source's habits. |
 | `parity` | Rewrite mode: every inventory item in the task's `ports` behaves like the original, parity fixtures were recorded from the original rather than written by hand, and `replace` rows behave as their note says. |
 | `perf` | Progress toward the targets in `PERF.md` and the brief, floor proofs for any target missed, hot-path complexity, I/O, and allocation, and `bench` and `size` results against the baseline. |
 | `integration` | Acceptance ids have code or test evidence, callers are updated, scope additions are justified, and documentation pages match any user-visible change. |
@@ -138,7 +139,17 @@ are spawned. Critics run in parallel against the same snapshot.
 | `adversary` | What the other critics would miss: hostile input, violated assumptions, partial failure, resource exhaustion, cross-module effects. |
 
 `supply` from the deep review table also runs as a task and close critic
-when the change touches a path in `[review] manifest_globs`.
+when the change touches a path in `[review] manifest_globs`. `perf` runs on
+every task and close round when `bench` or `size` is set or `specs/PERF.md`
+exists, and never otherwise, since without a measurement it has nothing to
+show.
+
+## Rework rounds
+
+The full panel, with every ensemble model, runs until critics have reported
+once in a run. After that, `sdlc snapshot` keeps only the instances that
+own an open item, plus the first instance as the reviewer of the delta.
+Research runs always use the full panel.
 
 ## Shared roles
 
@@ -151,8 +162,9 @@ when the change touches a path in `[review] manifest_globs`.
 
 Every child starts with zero context. For each instance of a round, run
 `$SDLC packet <round> <instance>`. It writes `<round>/<instance>.packet.md`,
-which holds who the child is, what it reads, the standard it is held to, the
-report contract and style it must follow, and the safety rules below. It
+which holds who the child is, what it reads, and the bar from `bar.md` for
+its kind and round. It also holds the standard, the report contract and
+style the child must follow, and the safety rules below. It
 prints the path and the size. Give the child a prompt of one line that names
 the packet path and says to do what it says. Never assemble a child prompt by
 hand.
@@ -174,14 +186,16 @@ These rules close every packet, and they bind every child:
 
 - Scouts, researchers, critics, verifiers, and the arbiter never edit code,
   specs, or another report.
-- A verifier opens every cited line and checks the claim against the code,
-  not against the critic's wording. CONFIRMED means it reproduced the
-  reasoning. REFUTED needs a quoted line that contradicts the claim. UNSURE
-  names the evidence that is missing. A verifier never adds findings. Misses
-  are the adversary's job.
+- A verifier opens every cited line and traces the finding's scenario
+  through the code, not through the critic's wording. CONFIRMED means the
+  scenario fails as claimed. REFUTED needs a quoted line that contradicts
+  the claim. UNSURE names the evidence that is missing. It may lower a
+  severity the scenario does not earn. A verifier never adds findings.
+  Misses are the adversary's job.
 - The arbiter reads both sides and the code, then rules. An UPHELD ruling in
   a fix loop carries the exact fix. NEEDS_USER is only for questions that
-  depend on intent the brief and spec do not state.
+  depend on intent the brief and spec do not state, and in a fix loop it
+  carries `assume`, the reversible choice the run proceeds with.
 - The builder finds the root cause before writing code, and writes its
   plan in `approach`. It never patches over a defect, and never claims a
   limitation without the constraint behind it. When the clean fix needs a

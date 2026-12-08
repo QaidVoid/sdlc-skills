@@ -19,12 +19,15 @@ snapshot never sees the rest.
     orientation/            repository map: INDEX.md, journeys.md, risks.md, modules/
       stale.json            marks the map stale for a revision, written by sdlc new-cycle
     review/                 latest deep review: INDEX.md plus one file per area
-    research/               research mode: evidence/, spikes/, OPTIONS.md, ROADMAP.md, DECISION.md
+    research/               research mode: evidence/, spikes/, candidates/, OPTIONS.md, ROADMAP.md, DECISION.md
     cycle.json              cycle number and the first epic id it may use
     archive/NNN/            finished cycles, moved here by sdlc new-cycle
     VERIFY.md               baseline gate results, written by sdlc gates
     DECISIONS.md            choices made without asking, for async review
     FOLLOWUPS.md            non-blocking findings, appended by reconcile
+    QUESTIONS.md            questions the run went past, each with the assumption it runs on
+    ws/<task>/              a parallel task's jj workspace, removed when the task lands
+    land.lock               held while a parallel task lands its commit
     BLOCKED.md              parked work and what it needs
     gates/                  baseline logs and receipts
     pr/PR-<scope>.md        local PR drafts
@@ -44,7 +47,7 @@ snapshot never sees the rest.
           assign.json       model and verifier model per instance
           <instance>.packet.md  what one child needs, written by sdlc packet
           diff.patch
-          files/              a copy of each subject file
+          files/              a copy of each subject file, read by spec and dossier critics
           delta.patch         the change since the previous round, from round 2
           checks/           gate logs and receipts
           correctness@model-a.md        one per instance, or the plain role name
@@ -52,6 +55,7 @@ snapshot never sees the rest.
           arbiter.md
           RECONCILED.md
           OPEN.md           what reconcile left open, invalid, or missing
+          dropped.txt       instances reconcile --drop left out after two failures
           usage.json        one entry per child spawn, appended by sdlc usage
         round-02/
     specs/
@@ -91,6 +95,7 @@ Slugs are lowercase words joined by hyphens, at most five words.
 | `runs/*/round-*/arbiter.md` | the arbiter |
 | `run.json`, `snapshot.json`, `subject.txt`, `roles.txt`, `assign.json`, `diff.patch`, `<instance>.packet.md`, receipts, `RECONCILED.md`, `OPEN.md`, `usage.json`, `HANDOFF.md`, `VERIFY.md`, `*.VERIFICATION.md` | `sdlc` only |
 | `FOLLOWUPS.md` | `sdlc reconcile` appends, the orchestrator marks triage, and `sdlc new-cycle` moves closed items to the archive |
+| `QUESTIONS.md` | `sdlc reconcile` and the orchestrator append, and the orchestrator marks `- [x]` when the user answers |
 | spec files during drafting | the drafting agent that owns that file |
 | spec files after drafting | the orchestrator |
 | `tmp/` | `sdlc tmp` hands out directories, and `sdlc tmp --clean` removes them |

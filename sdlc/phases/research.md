@@ -6,7 +6,8 @@ whether to change anything at all.
 
 Big changes fail in two ways: they deliver no value, or they are too large
 to finish. This skill answers both before any work starts. The output is a
-decision the user makes from evidence, not an implementation.
+decision made from evidence, not an implementation. The agent makes it
+unless `[research] decide = "user"`.
 
 `$KIT` is the `sdlc` skill directory that holds this file, and is recorded in
 `.sdlc/HANDOFF.md`. `$SDLC` means `python3 $KIT/bin/sdlc`.
@@ -65,11 +66,30 @@ such as doing nothing.
 4. Run `$SDLC spike <name> --drop`. The spike is evidence, never code to
    keep.
 
-## 4. Write the dossier
+## 4. Write the dossier in an arena
 
-Spawn a `decision-architect` on the `author` model, with the evidence and
-the spike reports. It
-writes two files from `$KIT/references/templates.md`.
+One draft locks in its first shape, and critique rounds then polish the
+wrong plan. Draft several and pick instead.
+
+1. Spawn three `decision-architect` agents at once on the `author` model,
+   each with the evidence, the spike reports, and its own output folder
+   `.sdlc/research/candidates/<n>/`. Each writes `OPTIONS.md` and
+   `ROADMAP.md` there, plus a short note naming the alternatives it
+   rejected. When the question has one obvious answer, spawn one and write
+   straight to `.sdlc/research/`.
+2. Write a rubric of three to six criteria in `DECISIONS.md` before reading
+   the candidates, such as value tied to evidence, honest cost ranges,
+   phases that stand alone, and kill criteria that can be measured.
+3. Spawn one `decision-judge` on the `author` model, on a different model
+   from the candidates when the harness allows. It scores each candidate on
+   the rubric, picks a base, grafts the one or two strongest parts of the
+   others into it, and writes the result to `.sdlc/research/OPTIONS.md` and
+   `ROADMAP.md`. When the candidates agree, it keeps the shared shape and
+   says so. When they diverge wildly, the brief was unclear. Sharpen it
+   and run the arena again.
+4. Record the base, the grafts, and the scores in `DECISIONS.md`.
+
+The dossier follows the templates in `$KIT/references/templates.md`.
 
 `.sdlc/research/OPTIONS.md` compares the options. Always include doing
 nothing as the baseline. Consider at least:
@@ -90,7 +110,10 @@ shortlist instead, and each roadmap phase says which options it Ships.
 `.sdlc/research/ROADMAP.md` splits the recommended option into phases.
 Each phase Delivers value on its own, so stopping after any phase still
 leaves the project better off. Each has Exit criteria that show it worked
-and Kill criteria that show the plan should stop or change.
+and Kill criteria that show the plan should stop or change. Phases state
+outcomes and measurable criteria. Mechanism, such as a protocol or a data
+structure, belongs to the specs and the code that later cycles write, where
+tests can prove it.
 
 Run `$SDLC status` until it lists no dossier problems.
 
@@ -99,24 +122,31 @@ Run `$SDLC status` until it lists no dossier problems.
 Run `$SDLC new-run D`, then follow `loop.md`. The `skeptic`, `valuer`, and
 `adversary` critics look for value that is assumed, cost that is
 optimistic, risks without mitigation, and phases that deliver nothing on
-their own. On REWORK, edit the dossier yourself and start the next round.
-Editing the dossier after it completes sends status back to
-`dossier-review`.
+their own. Only critical findings block, for at most `doc_rounds_max`
+rounds. A design risk becomes a kill criterion or a risk line, never new
+mechanism. On REWORK, make the smallest edit that resolves each open item
+and start the next round. Editing the dossier after it completes sends
+status back to `dossier-review`.
 
 ## 6. Decide
 
-Present the decision to the user in a few lines: the question, the options
-with value, cost, and first value, the recommendation and its confidence,
-and the main risk. Ask which option to take, or which options from a shortlist. Never choose
-for them.
+By default the agent decides. Take the recommended option, or the
+shortlist's top entries, and record it in `.sdlc/research/DECISION.md` from
+the template with `decided_by: agent`. Add an entry to `DECISIONS.md` with
+the confidence and the main risk, and one to `.sdlc/QUESTIONS.md` that
+names the choice, so the user can overrule it later.
 
-Record their answer in `.sdlc/research/DECISION.md` from the template,
-with `decided_by: user`, and add an entry to `DECISIONS.md`. The `mode` is
-the one that starts phase 1: `rewrite`, `build`, `audit`, or `none` when the
-user chose to do nothing.
+With `[research] decide = "user"`, present the decision in a few lines
+instead: the question, the options with value, cost, and first value, the
+recommendation and its confidence, and the main risk. Ask which option to
+take, and record the answer with `decided_by: user`.
 
-When status says `done`, run `$SDLC tmp --clean`. If the user wants to
-start, run `$SDLC new-cycle --mode <mode>` and write the brief for phase 1
-of the roadmap. `research/` stays in place across cycles. After each later
-cycle, check the roadmap's exit and kill criteria with the user before the
-next phase.
+The `mode` is the one that starts phase 1: `rewrite`, `build`, `audit`, or
+`none` to do nothing.
+
+When status says `done`, run `$SDLC tmp --clean`. When the brief asked for
+the work as well as the decision, run `$SDLC new-cycle --mode <mode>` and
+write the brief for phase 1 of the roadmap. `research/` stays in place
+across cycles. After each later cycle, check the roadmap's exit and kill
+criteria, record the result in `DECISIONS.md`, and continue with the next
+phase unless a kill criterion fired.

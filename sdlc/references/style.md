@@ -91,6 +91,7 @@ a limit too.
 | Field | Max words |
 | --- | --- |
 | `claim` | 30 |
+| `scenario` | 50 |
 | `impact` | 35 |
 | `fix` | 60 |
 | `reason` | 60 |

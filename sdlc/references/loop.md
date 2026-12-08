@@ -20,8 +20,17 @@ A research loop settles what is true. Every finding ends confirmed, refuted,
 or as an open question. It never changes the subject and never blocks on
 what it finds.
 
-A fix loop changes the subject until no confirmed finding with a severity in
-`[review] block_on` remains.
+A fix loop changes the subject until no confirmed finding with a blocking
+severity remains, or its rounds run out. Task and close runs block on
+`[review] block_on` for `rounds_max` rounds. Spec and dossier reviews block
+on `doc_block_on`, critical by default, for `doc_rounds_max` rounds, 2 by
+default.
+
+A fix loop converges because each round asks less than the one before. Round
+1 reviews the subject with the full panel. Later rounds re-check the open
+items and review only the change since, and a new finding outside that
+change cannot block unless it is critical and proven. `$KIT/references/bar.md`
+holds the rules each child gets in its packet.
 
 ## One round
 
@@ -30,10 +39,14 @@ A fix loop changes the subject until no confirmed finding with a severity in
 2. In a fix loop, make the change first. A builder writes code, or you edit
    spec files.
 3. `$SDLC snapshot <round>` writes `snapshot.json`, `subject.txt`,
-   `roles.txt`, `assign.json`, and for task and close runs `diff.patch` with
-   a copy of each subject file under `files/`. From round 2 it also writes
-   `delta.patch`, the unified diff from the previous round's copies to the
-   working copy, and prints its path.
+   `roles.txt`, `assign.json`, and a copy of each subject file under
+   `files/` for task, close, spec, and dossier runs, with `diff.patch` for
+   task and close runs. From round 2 it also writes `delta.patch`, the
+   unified diff from the previous round's copies to the working copy, and
+   prints its path. Spec and dossier critics read the frozen copies, so an
+   edit during the round does not spoil it. After critics have reported
+   once, `roles.txt` holds only the instances with open items plus one
+   reviewer of the delta.
    `snapshot.json` holds the base revision, the working-copy changes, and
    hashes of the changed files. Unchanged tracked files are checked against
    the base revision instead, so a snapshot stays small in a large
@@ -47,9 +60,8 @@ A fix loop changes the subject until no confirmed finding with a severity in
    `[harness] max_concurrent`, each with a prompt of one line that names its
    packet path and says to do what it says. Each writes
    `<round>/<instance>.md`. From round 2, each critic gets the open items
-   and `delta.patch`. It re-checks each open item of its role and reviews the
-   delta for new problems. The `adversary` critic still reads the whole
-   `diff.patch`.
+   and `delta.patch`. It re-checks each open item of its role and reviews
+   only the delta for new problems. Its packet says so.
 6. Run `$SDLC packet <round> v-<instance>` for each report that needs a
    verifier. Spawn one verifier per report on the verifier model assigned to
    that instance, with the same one-line prompt. Each writes
@@ -62,29 +74,37 @@ A fix loop changes the subject until no confirmed finding with a severity in
 
 | Verdict | Action |
 | --- | --- |
-| `RERUN` | Respawn each listed missing or invalid role with the validator errors. Same round, same path. After two failed respawns of one role, treat the round as NEEDS_USER. |
+| `RERUN` | Respawn each listed missing or invalid role with the validator errors. Same round, same path. After two failed respawns of one instance, run `$SDLC reconcile <round> --drop <instance>` and go on without it. Its open items from earlier rounds stay open. |
 | `ARBITRATE` | Run `$SDLC packet <round> arbiter` and spawn one arbiter with the same one-line prompt. It reads `RECONCILED.md`, the reports it names, and the builder's report, and writes `<round>/arbiter.md`. Reconcile again. |
 | `REWORK` | Open the next round and change the subject to resolve every item in the `Open` section of `OPEN.md`. |
 | `NEEDS_USER` | Park the subject: `$SDLC park <task>` for a task, `$SDLC set <epic> status=blocked` for an epic. Record what is needed in `.sdlc/BLOCKED.md` and move on to other work. |
-| `BLOCKED` | `rounds_max` was reached with open items. Park the subject as for NEEDS_USER. |
+| `BLOCKED` | The rounds ran out with a critical item or a failing gate still open. Park the subject as for NEEDS_USER. Other open items at the last round become follow-ups and the round is COMPLETE. |
 | `COMPLETE` | Write the phase output. |
 
 ## How reconcile decides
 
 - A nit goes to follow-ups without verification.
-- In a task, close, or spec review run, a report needs a verifier only for a
-  finding at a severity in `block_on` or for a fix it claims. Its other
-  findings stay `unverified` and go to follow-ups. Every other run kind
-  verifies every non-nit finding.
+- A blocking finding counts as minor when it has neither `scenario` nor
+  `proof`. From round 2, a new blocking finding counts as minor when it
+  cites nothing within three lines of `delta.patch`, unless it is critical
+  with a proof. A verifier may lower a severity too.
+- In a fix loop, a report needs a verifier only for a finding that counts at
+  a blocking severity, or for a fix it claims. Research runs verify critical
+  and major findings. Other findings stay `unverified` and go to follow-ups.
 - Each verified finding takes its verifier's verdict. An arbiter ruling
   overrides it.
 - The arbiter is needed for every UNSURE verdict. In fix loops it is also
   needed for a blocking finding still open after a rework round, a finding
   the builder disputes, and every test the builder disputes. Each key is
   arbitrated once. An UPHELD fix must be applied as written.
-- A report with status BLOCKED, or a NEEDS_USER ruling in a fix loop, makes
-  the round NEEDS_USER. In a research loop, NEEDS_USER rulings become open
-  questions in the phase output.
+- A report with status BLOCKED makes the round NEEDS_USER. A NEEDS_USER
+  ruling in a fix loop carries `assume`, and counts as UPHELD with that fix.
+  Reconcile adds the question to `.sdlc/QUESTIONS.md` and the run goes on.
+  In a research loop, NEEDS_USER rulings become open questions in the phase
+  output.
+- When the last round allowed still has open items, the critical ones make
+  it BLOCKED. Otherwise they go to follow-ups with a note and the round is
+  COMPLETE.
 - A failing receipt in `<round>/checks` for a gate key, `test_focused`, or
   `e2e` in close runs, is a critical open item unless the key is advisory.
 - A receipt whose command rewrote reviewed files, or a tree that changed

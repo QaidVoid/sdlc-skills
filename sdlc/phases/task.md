@@ -25,7 +25,11 @@ Follow `$KIT/references/loop.md` for every round.
    continue at step 3.2.
 3. Run `$SDLC base`. It refuses a dirty working copy. If the epic's
    `base_rev` is empty, run `$SDLC set <epic> base_rev=<printed revision>`.
-4. Run `$SDLC new-run T --task <task id>`.
+4. Run `$SDLC new-run T --task <task id>`, adding `--workspace` when status
+   said `tasks`. With a workspace, every agent of this task, the test author
+   and builder included, works in the printed `.sdlc/ws/<task>/` folder, not
+   the project root. The `sdlc` commands find the folder from the run, so
+   run them as usual.
 
 In rewrite mode, the prompts of the test author and the builder also name
 `$KIT/references/migration.md`, `specs/migration/INDEX.md`, and the
@@ -91,9 +95,9 @@ Skip this step when `test_first` is false.
    it says. The `perf` critic's prompt also names the `bench` and `size` logs
    in `.sdlc/gates/` as the baseline.
 
-   From round 2, each critic gets the open items and `delta.patch`. It
-   re-checks each open item of its role and reviews the delta for new
-   problems. The `adversary` critic still reads the whole `diff.patch`.
+   From round 2, `roles.txt` holds only the instances with open items and
+   one reviewer of the delta. Each re-checks its open items and reviews only
+   `delta.patch` for new problems.
 2. Spawn a verifier only for each report that needs one, on its assigned
    verifier model, with `$SDLC packet <round> v-<instance>` and the same
    one-line prompt. Then run `$SDLC reconcile <round>` and follow `loop.md`,
